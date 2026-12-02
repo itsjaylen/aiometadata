@@ -100,7 +100,56 @@ Then run:
 docker compose up -d
 ```
 
-### 3. Optional add-ons
+### 3. Self-Hosting (Nix / NixOS)
+
+This repository provides a Nix flake with a package (`packages.default`), dev shell (`devShells.default`), and NixOS module (`nixosModules.default`).
+
+Add the flake to your NixOS `flake.nix` inputs and import `inputs.aiometadata.nixosModules.default`:
+
+```nix
+{ inputs, ... }:
+{
+  imports = [ inputs.aiometadata.nixosModules.default ];
+
+  services.aiometadata = {
+    enable = true;
+    hostName = "https://your-domain.com";
+    port = 3232;
+    # openFirewall = true;
+
+    # Optional: manage a dedicated local Redis instance automatically
+    redis.createLocally = true;
+
+    # Non-secret environment variables (see .env.example)
+    settings = {
+      LOG_LEVEL = "info";
+      ENABLE_BUILTIN_POSTER_CACHE = true;
+    };
+
+    # Map individual secret files to env vars (loaded via systemd LoadCredential)
+    secretFiles = {
+      BUILT_IN_TMDB_API_KEY = "/path/to/tmdb-api-key";
+      ADMIN_KEY = "/path/to/admin-key";
+    };
+
+    # Or load KEY=VALUE env files (via systemd EnvironmentFile)
+    # environmentFiles = [ "/path/to/aiometadata.env" ];
+  };
+}
+```
+
+Both `secretFiles` and `environmentFiles` are read by systemd as root before dropping privileges, so they work with any secrets manager without exposing secrets in `/nix/store`.
+
+To run the package directly without NixOS:
+
+```bash
+HOST_NAME=http://127.0.0.1:3232 \
+DATABASE_URI=sqlite://addon/data/db.sqlite \
+REDIS_URL=redis://127.0.0.1:6379 \
+nix run github:cedya77/aiometadata
+```
+
+### 4. Optional add-ons
 
 Three optional pieces of infrastructure have guides of their own, since none is needed to run the addon:
 
@@ -108,11 +157,11 @@ Three optional pieces of infrastructure have guides of their own, since none is 
 - **[Self-Hosted Jikan API](docs/self-hosted-jikan.md)** — run your own anime metadata source. The public Jikan API has shut down; the addon defaults to the public Tenrai API, and your own instance gives more headroom.
 - **[LumiereDB](docs/lumiere-db.md)** — a self-hosted IMDb database that adds LumiereDB search, people search, and Popular and Trending catalogs for movies and series.
 
-### 4. Sign-in with an identity provider (Optional)
+### 5. Sign-in with an identity provider (Optional)
 
 Let people sign in with an existing account instead of a UUID and password, and reach their saved configurations from the list. See **[Sign-in with an identity provider](docs/sso.md)**.
 
-### 5. Jellyfin server (Optional)
+### 6. Jellyfin server (Optional)
 
 Present a configuration as a Jellyfin server, so Jellyfin clients browse your catalogs and collections, play through your stream addon and keep Continue Watching, Next Up and watched state in step with your trackers. See **[Jellyfin server](docs/jellyfin.md)**.
 
