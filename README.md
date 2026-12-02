@@ -123,8 +123,29 @@ Add the flake to your NixOS `flake.nix` inputs and import `inputs.aiometadata.ni
     # Non-secret environment variables (see .env.example)
     settings = {
       LOG_LEVEL = "info";
-      ENABLE_BUILTIN_POSTER_CACHE = true;
     };
+
+    # Optional add-ons (see section 4 below)
+    # imageCache = {
+    #   enable = true;
+    #   maxSize = "10g";
+    #   backgrounds = true;
+    # };
+    # lumiereDb = {
+    #   createLocally = true; # or set `url = "http://..."` for an external instance
+    #   suggestEnabled = true;
+    # };
+    # jikan = {
+    #   createLocally = true; # or set `apiBase = "http://.../v4"` for an external instance
+    #   secrets = {
+    #     dbUsernameFile = "/path/to/jikan-db-username";
+    #     dbPasswordFile = "/path/to/jikan-db-password";
+    #     dbAdminUsernameFile = "/path/to/jikan-db-admin-username";
+    #     dbAdminPasswordFile = "/path/to/jikan-db-admin-password";
+    #     redisPasswordFile = "/path/to/jikan-redis-password";
+    #     typesenseApiKeyFile = "/path/to/jikan-typesense-api-key";
+    #   };
+    # };
 
     # Map individual secret files to env vars (loaded via systemd LoadCredential)
     secretFiles = {
