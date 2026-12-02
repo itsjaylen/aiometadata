@@ -692,7 +692,7 @@
             systemd.tmpfiles.rules =
               lib.optional (cfg.dataDir != "/var/lib/aiometadata") "d '${cfg.dataDir}' 0750 ${cfg.user} ${cfg.group} -"
               ++ lib.optional (cfg.imageCache.dir != null) "d '${cfg.imageCache.dir}' 0750 ${cfg.user} ${cfg.group} -"
-              ++ lib.optional cfg.lumiereDb.createLocally "d '${cfg.lumiereDb.dataDir}' 0755 root root -"
+              ++ lib.optional cfg.lumiereDb.createLocally "d '${cfg.lumiereDb.dataDir}' 0755 65532 65532 -"
               ++ lib.optionals cfg.jikan.createLocally [
                 "d '${cfg.jikan.dataDir}' 0755 root root -"
                 "d '${cfg.jikan.dataDir}/mongo' 0755 root root -"
