@@ -17,9 +17,12 @@ export const WATCH_STATE_VERSION = 2;
 
 export const PLAYBACK_MANIFEST_EVENTS = ['start', 'pause', 'stop', 'played', 'unplayed'];
 
+/** A video taken off Continue Watching: its resume point goes, and nothing else changes. */
+export const DISMISSED_EVENT = 'dismissed';
+
 /** Changes to a title rather than a video, sent only to an addon that lists them. */
 export const TITLE_EVENTS = ['watchlisted', 'unwatchlisted', 'dropped', 'undropped', 'rated', 'unrated'] as const;
-export const WATCH_STATE_PUSH_EVENTS = [...PLAYBACK_MANIFEST_EVENTS, ...TITLE_EVENTS];
+export const WATCH_STATE_PUSH_EVENTS = [...PLAYBACK_MANIFEST_EVENTS, DISMISSED_EVENT, ...TITLE_EVENTS];
 
 export interface PlaybackReport {
   id: string | null;
@@ -129,6 +132,8 @@ function writesTrackersFor(config: any): boolean {
 export interface PlaybackOutcome {
   status: number;
   reason?: string;
+  /** A play or mark acted on, not one repeated, echoed or carrying nothing to keep. */
+  accepted?: boolean;
 }
 
 /**
@@ -238,7 +243,7 @@ export async function handleBulkPlaybackReport(
   }
   if (writesTrackersFor(config)) await enqueueTrackerWrites(userUUID, config, jobs);
 
-  return { status: 204 };
+  return { status: 204, accepted: true };
 }
 
 /** Which of these PublicMetaDB already lists as watched, where its library is mirrored here. */
@@ -297,6 +302,32 @@ async function handleTitleReport(
   return { status: 204 };
 }
 
+async function handleDismissal(
+  type: string,
+  id: string,
+  body: any,
+  config: any,
+  userUUID: string
+): Promise<PlaybackOutcome> {
+  const videoId = typeof body.videoId === 'string' && body.videoId ? body.videoId : id;
+  const { parseMediaId } = require('./subtitleHandler');
+  const { shouldTrackServiceMediaType, normalizeWatchTrackingMediaType } = require('./watchTracking');
+  const parsed = parseMediaId(videoId);
+  const mediaType = parsed ? normalizeWatchTrackingMediaType(type, parsed.type) : null;
+  if (!mediaType) return { status: 400, reason: 'unsupported video' };
+  if (isDuplicate(viewerScope(userUUID, config), typeof body.id === 'string' && body.id ? body.id : null)) return { status: 204 };
+
+  logger.info(`dismissed ${type}/${videoId}`);
+  if (!writesTrackersFor(config)) return { status: 204, accepted: true };
+  const { scrobblingTrackers } = require('./trackers');
+  const item = String(body.metaId || videoId);
+  const jobs: OutboxJob[] = (scrobblingTrackers() as WatchTrackingService[])
+    .filter((service) => shouldTrackServiceMediaType(config, service, mediaType))
+    .map((service) => ({ service, op: 'clearResume', item, coalesce: `resume:${videoId}`, payload: { type, id: videoId } }));
+  await enqueueTrackerWrites(userUUID, config, jobs);
+  return { status: 204, accepted: true };
+}
+
 function episodeOrder(videoId: string): number {
   const parts = videoId.split(':').map(Number);
   const episode = parts.pop() ?? 0;
@@ -312,6 +343,7 @@ export async function handlePlaybackReport(
   userUUID: string
 ): Promise<PlaybackOutcome> {
   if ((TITLE_EVENTS as readonly string[]).includes(String(body?.event || ''))) return handleTitleReport(type, id, body, config, userUUID);
+  if (body?.event === DISMISSED_EVENT) return handleDismissal(type, id, body, config, userUUID);
   const scope = String(body?.scope || '');
   if (scope === 'season' || scope === 'series') return handleBulkPlaybackReport(type, id, body, config, userUUID);
 
@@ -377,7 +409,7 @@ export async function handlePlaybackReport(
     await enqueueTrackerWrites(userUUID, config, await planReport(type, id, report, progress, config, watchedAt, userUUID));
   }
 
-  return { status: 204 };
+  return { status: 204, accepted: true };
 }
 
 /**
