@@ -65,6 +65,8 @@ export interface JellyfinUser {
   /** Absent follows the main user. */
   trackerSource?: 'auto' | 'off' | 'mdblist' | 'trakt' | 'simkl' | 'publicmetadb' | 'anilist' | 'mal';
   skipSource?: SkipSource;
+  /** A play stopped in the end credits counts as watched. */
+  creditsWatched?: boolean;
   watchlistServices?: string[];
   /** Overrides the configuration's stream addon for this user. */
   streamUrl?: string;
@@ -240,6 +242,29 @@ export interface ManagerAccount {
   /** Included when a manifest change offers to re-sync everything at once. */
   autoSync?: boolean;
   lastSyncedAt?: string;
+}
+
+export type NotificationEvent = 'started' | 'paused' | 'resumed' | 'finished' | 'stopped' | 'marked' | 'unmarked' | 'episode';
+export type NotificationKind = 'discord' | 'homeassistant' | 'json' | 'voicemonkey';
+
+export interface NotificationLink {
+  id: string;
+  name: string;
+  enabled: boolean;
+  kind: NotificationKind;
+  url?: string;
+  secret?: string;
+  voiceMonkey?: {
+    token: string;
+    mode: 'trigger' | 'announce';
+    startDevice?: string;
+    stopDevice?: string;
+    speaker?: string;
+  };
+  /** Person keys ('main' or a household person's id); empty means everyone. */
+  people: string[];
+  events: NotificationEvent[];
+  createdAt?: number;
 }
 
 export interface AppConfig {
@@ -496,6 +521,12 @@ export interface AppConfig {
   stremioLibraryWatchlist?: boolean;
   /** When the Stremio switch was last turned on, to tell whether the installed manifest predates it. */
   stremioScrobblingSince?: number;
+  /** Plays sent by the user's own Plex, Jellyfin or Emby server to its webhook link. */
+  mediaServerScrobbling?: boolean;
+  /** The secret part of that link; a new one stops the old link. */
+  mediaServerWebhookKey?: string;
+  /** Where plays, marks and new episodes are sent: Discord, Alexa through Voice Monkey, or any JSON receiver. */
+  notificationLinks?: NotificationLink[];
   /** Password a Jellyfin client signs in with, for accounts that have no configuration password. */
   jellyfinAppPassword?: string;
   /** Tracker the Jellyfin resume shelf reads from. `auto` picks a capable one. */
@@ -510,6 +541,7 @@ export interface AppConfig {
   jellyfinUserHiddenTags?: string[];
   jellyfinUserHandoffNames?: string[];
   jellyfinSkipSource?: SkipSource;
+  jellyfinCreditsWatched?: boolean;
   jellyfinWatchlistServices?: string[];
   jellyfinUsers?: JellyfinUser[];
   customPosterUrlPattern?: string;

@@ -665,6 +665,10 @@ const respond = function (req, res, data, opts?) {
       anilistRequiresAuth: require('./utils/anilistAccess').anilistRequiresAuth(),
       jellyfinEnabled: String(getSetting('JELLYFIN_API_ENABLED') || '').trim().toLowerCase() === 'true',
       jellyfinLiveTv: require('./lib/jellyfin/livetv/gate').liveTvEnabled(),
+      mediaServerWebhooks: require('./lib/mediaServers').mediaServerWebhooksOffered(),
+      notificationLinks: require('./lib/notifications/links').notificationLinksOffered(),
+      notificationEpisodes: require('./lib/notifications/links').episodeLinksOffered(),
+      notificationLinksMax: require('./lib/notifications/links').maxLinks(),
       jellyfinResolveOnOpen: String(getSetting('JELLYFIN_RESOLVE_ON_OPEN') || 'user'),
       jellyfinUpcomingMode: String(getSetting('JELLYFIN_UPCOMING_MODE') || 'user'),
       jellyfinBaseUrl: require('./lib/installUrl').baseUrlFrom(process.env.HOST_NAME, req.get('host')),
@@ -695,6 +699,7 @@ require('./lib/authRoutes').register(addon, {
   rateLimit: configLoadRateLimitMiddleware,
   requireAdmin: requireDashboardAdmin,
 });
+addon.use(require('./lib/dashboardKeySession').attachKeySession);
 
 // --- Jellyfin API ---
 require('./lib/jellyfin').register(addon, {
@@ -5985,15 +5990,17 @@ addon.post(["/stremio/:userUUID/watch_state/push/:type/:id.json", "/stremio/:use
   if (!viewer) return refuseUnknownViewer(res, 'Playback', userUUID, named);
 
   try {
-    const { handlePlaybackReport, viewerScope } = require('./lib/playbackHandler');
-    const { runAsAccountOwner } = require('./lib/jellyfin/viewer');
-    const { accountOwner } = require('./lib/accounts');
-    const outcome = await runAsAccountOwner(accountOwner(viewer), () => handlePlaybackReport(type, id, req.body, viewer, userUUID));
-    if (outcome.accepted) {
-      const { recordPushedEvent } = require('./lib/jellyfin/pushedPlays');
-      recordPushedEvent(userUUID, profileForViewer(config, userUUID, named)?.id ?? null, viewerScope(userUUID, viewer), req.get('user-agent'), type, id, req.body)
-        .catch((error) => consola.error(`[Playback] Recording ${type}/${id} here failed: ${error.message}`));
-    }
+    const { acceptPushedEvent, senderClient } = require('./lib/jellyfin/pushedPlays');
+    const outcome = await acceptPushedEvent({
+      userUUID,
+      viewer,
+      profileId: profileForViewer(config, userUUID, named)?.id ?? null,
+      type,
+      id,
+      body: req.body,
+      client: senderClient(req.get('user-agent')),
+      source: 'watchState',
+    });
     if (outcome.status === 204) {
       return res.status(204).end();
     }
@@ -6001,6 +6008,97 @@ addon.post(["/stremio/:userUUID/watch_state/push/:type/:id.json", "/stremio/:use
   } catch (error) {
     consola.error(`[Playback] Failed to handle ${type}/${id}: ${error.message}`);
     return res.status(500).json({ error: "Failed to record playback" });
+  }
+});
+
+// --- Media server webhooks (Plex, Jellyfin, Emby) ---
+// One private link per configuration takes every server's payload. Plex always
+// sends a multipart form, Emby can; Jellyfin's plugin and Emby otherwise send JSON.
+addon.post("/webhooks/media-server/:userUUID/:key", async function (req, res) {
+  const { userUUID, key } = req.params;
+  try {
+    const { readMultipartJson } = require('./lib/mediaServers/multipart');
+    const payload = req.is('multipart/form-data') ? await readMultipartJson(req) : req.body;
+    const { receiveWebhook } = require('./lib/mediaServers/intake');
+    const result = await receiveWebhook(String(userUUID), String(key), payload);
+    if (result.status === 204) return res.status(204).end();
+    return res.status(result.status).json({ error: result.error || 'Rejected' });
+  } catch (error) {
+    consola.warn(`[MediaServer] Unreadable webhook for ${userUUID}: ${error.message}`);
+    return res.status(400).json({ error: 'Unreadable webhook' });
+  }
+});
+
+/** The configuration a dashboard request may read: its signed-in owner's, or one opened with its password. */
+async function configForDashboard(req, userUUID) {
+  if (await require('./lib/configAccess').holdsConfig(req, userUUID)) return (await database.getUserConfig(userUUID).catch(() => null)) ?? {};
+  const password = req.body?.password;
+  return password ? database.verifyUserAndGetConfig(userUUID, String(password)) : null;
+}
+
+addon.post("/api/media-server/:userUUID/status", configLoadRateLimitMiddleware, async function (req, res) {
+  const userUUID = String(req.params.userUUID);
+  try {
+    const config = await configForDashboard(req, userUUID);
+    if (!config) {
+      return res.status(401).json({ error: 'Sign in or enter the configuration password to read the media server status' });
+    }
+    const { viewerByName } = require('./lib/jellyfin/profiles');
+    const { readStatus } = require('./lib/mediaServers/status');
+    const status = await readStatus(userUUID, (name) => Boolean(viewerByName(config, userUUID, name)));
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(status);
+  } catch (error) {
+    consola.error(`[MediaServer] Failed to read the status for ${userUUID}: ${error.message}`);
+    return res.status(500).json({ error: 'Failed to read the media server status' });
+  }
+});
+
+// --- Notification links (Discord, Alexa through Voice Monkey, any JSON receiver) ---
+addon.post("/api/notifications/:userUUID/status", configLoadRateLimitMiddleware, async function (req, res) {
+  const userUUID = String(req.params.userUUID);
+  try {
+    const config = await configForDashboard(req, userUUID);
+    if (!config) return res.status(401).json({ error: 'Sign in or enter the configuration password to read your links' });
+    const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).filter((id) => typeof id === 'string').slice(0, 20);
+    const { readLinkStatus } = require('./lib/notifications/status');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ links: await readLinkStatus(userUUID, ids) });
+  } catch (error) {
+    consola.error(`[Notifications] Failed to read the link status for ${userUUID}: ${error.message}`);
+    return res.status(500).json({ error: 'Failed to read the link status' });
+  }
+});
+
+const { LRUCache: NotificationTestCounter } = require('lru-cache');
+const notificationTests = new NotificationTestCounter({ max: 10000, ttl: 60 * 1000 });
+
+// Sends one sample message on a link as the editor holds it, saved or not, and reports the receiver's answer.
+addon.post("/api/notifications/:userUUID/test", configLoadRateLimitMiddleware, async function (req, res) {
+  const userUUID = String(req.params.userUUID);
+  try {
+    const { notificationLinksOffered, readLink, linkProblem } = require('./lib/notifications/links');
+    if (!notificationLinksOffered()) return res.status(404).json({ error: 'Notification links are turned off on this server' });
+    const config = await configForDashboard(req, userUUID);
+    if (!config) return res.status(401).json({ error: 'Sign in or enter the configuration password to send a test' });
+    const tests = (notificationTests.get(userUUID) ?? 0) + 1;
+    notificationTests.set(userUUID, tests, { noUpdateTTL: true });
+    if (tests > 10) return res.status(429).json({ error: 'That is a lot of tests; try again in a minute' });
+
+    const link = readLink({ ...req.body?.link, id: 'dashboard-test', createdAt: Date.now() });
+    if (!link) return res.status(400).json({ error: 'That link is not complete yet' });
+    const problem = linkProblem(link);
+    if (problem) return res.status(400).json({ error: problem });
+    const { sampleMessage } = require('./lib/notifications/sample');
+    const message = await sampleMessage(userUUID, config, link, typeof req.body?.event === 'string' ? req.body.event : null);
+    if (!message) return res.status(400).json({ error: 'This link takes no events yet' });
+    const { attempt } = require('./lib/notifications/deliver');
+    const result = await attempt(link, message);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ ok: result.ok, code: result.code, detail: result.detail, event: message.event });
+  } catch (error) {
+    consola.error(`[Notifications] Test for ${userUUID} failed: ${error.message}`);
+    return res.status(500).json({ error: 'The test could not be sent' });
   }
 });
 
@@ -6100,8 +6198,7 @@ addon.post("/api/stremio/:userUUID/event-status", configLoadRateLimitMiddleware,
   const userUUID = String(req.params.userUUID);
   const password = req.body?.password;
   try {
-    const accountId = req.session?.accountId;
-    const owns = Boolean(accountId) && (await database.ownsConfig(accountId, userUUID));
+    const owns = await require('./lib/configAccess').holdsConfig(req, userUUID);
     const verified = !owns && password ? await database.verifyUserAndGetConfig(userUUID, String(password)) : null;
     if (!owns && !verified) {
       return res.status(401).json({ error: 'Sign in or enter the configuration password to read the Stremio status' });
@@ -7289,6 +7386,13 @@ addon.delete('/api/config/delete-user/:userUUID', async (req, res) => {
 // --- Change the configuration password ---
 const CONFIG_PASSWORD_MIN = 6;
 const CONFIG_PASSWORD_MAX = 200;
+// Forgets this device for the configuration; the configuration and its password are untouched.
+addon.delete('/api/config/session/:userUUID', async (req, res) => {
+  await require('./lib/configSession').closeConfigSession(req, res, String(req.params.userUUID || ''));
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ signedOut: true });
+});
+
 addon.post('/api/config/change-password/:userUUID', configLoadRateLimitMiddleware, async (req, res) => {
   const userUUID = String(req.params.userUUID || '');
   const { currentPassword, newPassword } = req.body || {};
@@ -7298,10 +7402,18 @@ addon.post('/api/config/change-password/:userUUID', configLoadRateLimitMiddlewar
     return res.status(400).json({ error: `The new password needs ${CONFIG_PASSWORD_MIN} to ${CONFIG_PASSWORD_MAX} characters` });
   }
   try {
-    // An account that owns the configuration needs no password, as for every other change to it.
-    const access = await resolveConfigAccess(req, userUUID, typeof currentPassword === 'string' ? currentPassword : null);
+    // An account that owns the configuration needs no password, as for every other change to it. A device
+    // kept signed in does: it may use the configuration, not take it over.
+    const accountId = req.session?.accountId;
+    const ownedByAccount = Boolean(accountId) && (await database.ownsConfig(accountId, userUUID));
+    const current = typeof currentPassword === 'string' && currentPassword ? currentPassword : null;
+    const access = ownedByAccount || (current && (await database.verifyUserAndGetConfig(userUUID, current)));
     if (!access) return res.status(401).json({ error: 'The current password is not right' });
+    const configSession = require('./lib/configSession');
+    const remembered = await configSession.rememberedConfigSession(req, userUUID);
     if (!(await database.setUserPassword(userUUID, next))) return res.status(404).json({ error: 'User not found' });
+    // Every other device signed in with the old password is signed out; this one stays.
+    if (remembered !== null) await configSession.openConfigSession(req, res, userUUID, remembered).catch(() => undefined);
     consola.info(`[Config] Password changed for ${userUUID}; its Jellyfin sign-ins were ended`);
     return res.json({ success: true });
   } catch (error) {
@@ -7586,7 +7698,7 @@ const jellyfinRoute = (access) => require('./lib/jellyfin/ownPage').ownPageGuard
 function requireDashboardAdmin(req, res, next) {
   // A signed-in administrator needs no key. ADMIN_KEY stays the way in when the
   // identity provider is unreachable or SSO was never set up.
-  if (hasPermission(req, 'admin')) {
+  if (hasPermission(req, 'admin') || req.adminKeySession) {
     return next();
   }
 
@@ -7642,10 +7754,47 @@ addon.get("/api/dashboard/config", (req, res) => {
   }
 });
 
+// Answers from the sign-in cookie, so no cached copy may stand in for another sign-in.
+addon.use('/api/dashboard/auth', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, private');
+  res.setHeader('Vary', 'Cookie');
+  next();
+});
+
 // Lightweight auth check endpoint - verifies admin key without loading heavy data
 addon.get("/api/dashboard/auth/check", requireDashboardAdmin, (req, res) => {
   // If we get here, the admin key is valid (requireDashboardAdmin passed)
   res.json({ authenticated: true });
+});
+
+// Trades the admin key for a session cookie, kept across restarts of the browser when asked to remember.
+addon.post("/api/dashboard/auth/session", async (req, res) => {
+  const adminKey = process.env.ADMIN_KEY;
+  if (!adminKey) {
+    return res.status(401).json({ error: 'Unauthorized', message: 'ADMIN_KEY environment variable must be configured to access the dashboard with a key.' });
+  }
+  const key = typeof req.body?.key === 'string' ? req.body.key : '';
+  if (!key || key !== adminKey) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    await require('./lib/dashboardKeySession').openKeySession(req, res, key, req.body?.remember === true);
+    res.json({ authenticated: true });
+  } catch (error) {
+    res.status(500).json({ error: 'Could not sign in, try again' });
+  }
+});
+
+addon.delete("/api/dashboard/auth/session", async (req, res) => {
+  await require('./lib/dashboardKeySession').closeKeySession(req, res);
+  res.json({ signedOut: true });
+});
+
+addon.post("/api/dashboard/auth/sessions/close-all", requireDashboardAdmin, async (req, res) => {
+  try {
+    await require('./lib/dashboardKeySession').closeAllKeySessions(req, res);
+    res.json({ signedOut: true });
+  } catch (error) {
+    res.status(500).json({ error: 'Could not sign out every device, try again' });
+  }
 });
 
 // Note: Admin authentication is now applied per-route instead of globally

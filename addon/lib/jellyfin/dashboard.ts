@@ -80,7 +80,7 @@ const titles = new LRUCache<string, Named>({
   ttl: envInt('JELLYFIN_DASHBOARD_TITLE_TTL', 24 * 60 * 60, 60) * 1000,
 });
 
-interface Named {
+export interface Named {
   /** Every identity the play answers to: its id spellings, the meta's ids, the episode it located. */
   keys: string[];
   title: string;
@@ -114,7 +114,7 @@ async function withDeadline<T, F = null>(work: Promise<T>, onTimeout: F = null a
 const runtimeMsOf = (runtime: unknown): number => Math.round((parseRuntimeTicks(runtime) ?? 0) / 10_000);
 
 // The meta's own images: an episode's still and its show's poster, a film's backdrop and poster.
-async function describe(userUUID: string, videoId: string): Promise<Named> {
+export async function describe(userUUID: string, videoId: string): Promise<Named> {
   const key = `${userUUID}:${videoId}`;
   const held = titles.get(key);
   if (held) return held;
@@ -258,7 +258,7 @@ async function sessionRows(userUUID: string, config: any, names: Map<string, str
     const held = videoId ? await database.getPlaystate(userUUID, videoId, s.profile).catch(() => null) : null;
     const scoped = scopeConfigToProfile(config, userUUID, s.profile || null);
     const kind = named.seriesId || named.episode !== null ? 'series' : 'movie';
-    const trackers = videoId && tellsTrackers(scoped, sourceOfApp(s.app)) ? scrobbling.filter((service) => shouldTrackServiceMediaType(scoped, service, kind)) : [];
+    const trackers = videoId && tellsTrackers(scoped, sourceOfApp(s.app, s.device)) ? scrobbling.filter((service) => shouldTrackServiceMediaType(scoped, service, kind)) : [];
     return { profile: profileLabel(names, s.profile), profileKey: s.profile, viewer, videoId, seriesId: named.seriesId, imageUrl: named.imageUrl, backdropUrl: named.backdropUrl, logoUrl: named.logoUrl, title: named.title, episode: named.episode, season: named.season, number: named.number, episodeTitle: named.episodeTitle, year: named.year, genres: named.genres, positionMs: s.positionMs, runtimeMs: Number(held?.runtime_ms) || named.runtimeMs, paused: s.paused, at: s.at, trackers };
   });
 }

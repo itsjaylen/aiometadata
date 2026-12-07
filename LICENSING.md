@@ -30,13 +30,18 @@ whole folder):
 
 <!-- fsl-paths:start -->
 - `addon/lib/jellyfin/**`
+- `addon/lib/mediaServers/**`
+- `addon/lib/notifications/**`
 - `addon/lib/trackers/**`
 - `configure/src/components/dashboard/**`
 - `configure/src/components/jellyfin/**`
+- `configure/src/components/notifications/**`
 - `addon/lib/catalogKeyArgs.ts`
 - `addon/lib/collectionBuilder/homeOrder.ts`
 - `addon/lib/collectionBuilder/mergeModes.ts`
+- `addon/lib/configSession.ts`
 - `addon/lib/dashboardApp.ts`
+- `addon/lib/dashboardKeySession.ts`
 - `addon/lib/featureDatabase.ts`
 - `addon/lib/playSources.ts`
 - `addon/lib/tmdbSeriesRuntime.ts`
@@ -48,6 +53,8 @@ whole folder):
 - `configure/src/components/MergeModePicker.tsx`
 - `configure/src/components/sections/CollectionListCard.tsx`
 - `configure/src/components/sections/JellyfinSettings.tsx`
+- `configure/src/components/sections/MediaServerSetup.tsx`
+- `configure/src/components/sections/NotificationsSettings.tsx`
 - `configure/src/components/sections/PeopleSettings.tsx`
 - `configure/src/components/sections/RowOptionsDialog.tsx`
 - `configure/src/components/sections/WatchTrackingSettings.tsx`
@@ -59,12 +66,15 @@ whole folder):
 - `configure/src/components/users/InstallLinks.tsx`
 - `configure/src/hooks/useDashboardQueries.ts`
 - `configure/src/hooks/useJellyfinServer.ts`
+- `configure/src/hooks/useMediaServerStatus.ts`
+- `configure/src/hooks/useNotificationLinks.ts`
 - `configure/src/hooks/useOwnPageStatus.ts`
 - `configure/src/hooks/useStremioLinkStatus.ts`
 - `configure/src/lib/dashboardApp.ts`
 - `configure/src/lib/dashboardRoute.ts`
 - `configure/src/lib/jellyfinClient.ts`
 - `configure/src/lib/liveTvGroups.ts`
+- `configure/src/lib/notifications.ts`
 - `configure/src/lib/nuvioAccount.ts`
 - `configure/src/lib/ownPage.ts`
 - `configure/src/lib/phoneSheet.ts`
