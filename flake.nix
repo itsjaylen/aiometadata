@@ -31,20 +31,18 @@
 
           nodejs = pkgs.nodejs_24;
 
-          # Skip configurePhase because `configure/` is a frontend directory
-          dontConfigure = true;
+          # Override configurePhase so stdenv doesn't try to execute the `configure/` frontend directory,
+          # while still running postConfigureHooks (needed by importNpmLock.npmConfigHook)
+          configurePhase = ''
+            runHook preConfigure
+            runHook postConfigure
+          '';
 
-          # Only feed lockfiles into fetchNpmDeps so unrelated source edits don't invalidate it
-          npmDeps = pkgs.fetchNpmDeps {
-            src = pkgs.lib.fileset.toSource {
-              root = ./.;
-              fileset = pkgs.lib.fileset.unions [
-                ./package.json
-                ./package-lock.json
-              ];
-            };
-            hash = "sha256-JsAD51DnM1t2RcqXSYys77FIDwfGFE7go67/Mmolec8=";
+          # Read integrity hashes directly from package-lock.json so upstream dep updates need no manual hash bumps
+          npmDeps = pkgs.importNpmLock {
+            npmRoot = ./.;
           };
+          npmConfigHook = pkgs.importNpmLock.npmConfigHook;
 
           buildPhase = ''
             runHook preBuild
