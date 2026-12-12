@@ -1529,6 +1529,9 @@ export interface ShowRow {
   episodes: number | null;
   watched: number | null;
   total: number | null;
+  left: number | null;
+  leftMs: number | null;
+  newAt: number | null;
 }
 
 const showsMemo = new LRUCache<string, Promise<{ rows: ShowRow[]; ms: number } | null>>({
@@ -1580,6 +1583,9 @@ async function readShows(userUUID: string, profile: string | null): Promise<{ ro
         episodes: step.episodes ?? null,
         watched: step.watched ?? null,
         total: step.total ?? null,
+        left: step.left ?? null,
+        leftMs: step.leftMs ?? null,
+        newAt: step.newAt ?? null,
       };
     });
     const seen = new Set<string>();
@@ -1836,6 +1842,15 @@ export async function dashboardLibrary(userUUID: string, profile: string | null,
       complete: watchlist.complete !== false,
       rows,
     };
+  });
+}
+
+export async function dropShow(userUUID: string, profile: string | null, metaId: string): Promise<boolean | null> {
+  return asProfile(userUUID, profile, async (config) => {
+    const { rateSeries } = require('./dropped');
+    const dropped = await rateSeries(userUUID, config, { k: 'series', i: metaId }, false);
+    forgetMemos(userUUID);
+    return Boolean(dropped);
   });
 }
 
@@ -2172,6 +2187,19 @@ export async function dashboardWatchRemove(userUUID: string, profile: string | n
     const removed = await require('./playstate').recordWatchRemoval(req, itemId, at);
     forgetMemos(userUUID);
     return removed;
+  });
+}
+
+export async function dashboardHistoryRemove(userUUID: string, profile: string | null, itemId: string, at: number): Promise<'removed' | 'unwatched' | false | null> {
+  const { runInViewerScope } = require('./viewer');
+  return runInViewerScope(false, async () => {
+    const req = clientRequest(userUUID, profile || null);
+    const { loadConfig } = require('./context');
+    const config = await loadConfig(req).catch(() => null);
+    if (!config || !scopedTo(config, profile)) return null;
+    const outcome = await require('./playstate').recordViewingTakeBack(req, itemId, at);
+    forgetMemos(userUUID);
+    return outcome;
   });
 }
 

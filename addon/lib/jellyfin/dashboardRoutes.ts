@@ -167,6 +167,21 @@ export function registerJellyfinDashboardRoutes(addon: any, deps: any): void {
     }
   });
 
+  addon.get("/api/dashboard/jellyfin/:userUUID/catch-up", jellyfinRoute({ reach: "profile" }), async (req, res) => {
+    try {
+      const profile = typeof req.query.profile === 'string' ? req.query.profile : null;
+      const payload = await require('./catchUp').dashboardCatchUp(String(req.params.userUUID), profile, req.query.fresh === '1');
+      if (!payload) {
+        res.status(404).json({ error: 'No such configuration' });
+        return;
+      }
+      res.json(payload);
+    } catch (error) {
+      consola.error('[Dashboard API] Error:', error);
+      res.status(500).json({ error: 'Failed to read the shows to catch up on' });
+    }
+  });
+
   addon.get("/api/dashboard/jellyfin/:userUUID/calendar", jellyfinRoute({ reach: "profile" }), async (req, res) => {
     try {
       const profile = typeof req.query.profile === 'string' ? req.query.profile : null;
@@ -354,6 +369,26 @@ export function registerJellyfinDashboardRoutes(addon: any, deps: any): void {
     } catch (error) {
       consola.error('[Dashboard API] Error:', error);
       res.status(500).json({ error: 'Failed to read the Jellyfin library' });
+    }
+  });
+
+  addon.post("/api/dashboard/jellyfin/:userUUID/library/drop", jellyfinRoute({ reach: "profile" }), async (req, res) => {
+    try {
+      const metaId = typeof req.body?.metaId === 'string' ? req.body.metaId.trim() : '';
+      const profile = typeof req.body?.profile === 'string' ? req.body.profile : null;
+      if (!metaId) {
+        res.status(400).json({ error: 'Name the show to drop' });
+        return;
+      }
+      const dropped = await require('./dashboard').dropShow(String(req.params.userUUID), profile, metaId);
+      if (dropped === null) {
+        res.status(404).json({ error: 'No such configuration' });
+        return;
+      }
+      res.json({ dropped });
+    } catch (error) {
+      consola.error('[Dashboard API] Error:', error);
+      res.status(500).json({ error: 'Failed to drop the show' });
     }
   });
 
@@ -694,6 +729,31 @@ export function registerJellyfinDashboardRoutes(addon: any, deps: any): void {
     } catch (error) {
       consola.error('[Dashboard API] Error:', error);
       res.status(500).json({ error: 'Failed to delete the viewing' });
+    }
+  });
+
+  addon.post("/api/dashboard/jellyfin/:userUUID/history/remove", jellyfinRoute({ reach: "profile" }), async (req, res) => {
+    try {
+      const itemId = typeof req.body?.itemId === 'string' ? req.body.itemId : '';
+      const at = Number(req.body?.at);
+      if (!itemId || !Number.isFinite(at)) {
+        res.status(400).json({ error: 'Name the item and the viewing' });
+        return;
+      }
+      const profile = typeof req.body?.profile === 'string' ? req.body.profile : null;
+      const outcome = await require('./dashboard').dashboardHistoryRemove(String(req.params.userUUID), profile, itemId, Math.round(at));
+      if (outcome === null) {
+        res.status(404).json({ error: 'No such configuration' });
+        return;
+      }
+      if (!outcome) {
+        res.status(409).json({ error: 'That viewing is no longer in the history' });
+        return;
+      }
+      res.json({ outcome });
+    } catch (error) {
+      consola.error('[Dashboard API] Error:', error);
+      res.status(500).json({ error: 'Failed to take the viewing out of the history' });
     }
   });
 
