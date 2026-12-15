@@ -35,6 +35,7 @@ const { getSetting } = require('./lib/settingsService');
 const consola = require('consola');
 const aiCatalogLogger = consola.withTag('AICatalog');
 const { stripReleaseAvailabilityForResponse } = require('./utils/releaseAvailability');
+const { sendJson } = require('./utils/sendJsonText');
 
 const configApi = require('./lib/configApi');
 const database = require('./lib/database');
@@ -531,28 +532,16 @@ const respond = function (req, res, data, opts?) {
 
     const routePath = req.route?.path || '';
     const isCatalogOrMetaRoute = routePath.includes('/catalog/') || routePath.includes('/meta/');
+    // The manifest is stamped with the time and sent no-store, so a custom ETag could never match.
+    const isManifestRoute = routePath.includes('/manifest.json');
 
-    if (!isCatalogOrMetaRoute) {
-      // Preserve rich ETag behavior for non-hot routes (e.g., manifest/debug endpoints).
+    if (!isCatalogOrMetaRoute && !isManifestRoute) {
       const configHash = req.userConfig?.configHash
         || crypto.createHash('md5').update(req.userConfig ? JSON.stringify(req.userConfig) : '').digest('hex').substring(0, 8);
       let etagContent = ADDON_VERSION + JSON.stringify(data) + userUUID + configHash;
 
       if (req.userConfig && req.userConfig.language) {
         etagContent += ':lang:' + req.userConfig.language;
-      }
-
-      if (req.route && req.route.path && req.route.path.includes('/manifest.json')) {
-        etagContent += ':manifest';
-      }
-
-      // Set by the manifest route once the query has been resolved, so the validator
-      // follows the profiles that were actually built rather than the raw query.
-      if (Array.isArray(req.manifestTags) && req.manifestTags.length > 0) {
-        etagContent += ':tags:' + req.manifestTags.map((t) => t.toLowerCase()).join(',');
-      }
-      if (Array.isArray(req.manifestHiddenTags) && req.manifestHiddenTags.length > 0) {
-        etagContent += ':hidden:' + req.manifestHiddenTags.map((t) => t.toLowerCase()).join(',');
       }
 
       const etagHash = crypto.createHash('md5').update(etagContent).digest('hex');
@@ -621,6 +610,10 @@ const respond = function (req, res, data, opts?) {
 
   // Jellyfin's own reads stay in the process and date films by their home release.
   if (req.params?.forJellyfin !== '1') stripReleaseAvailabilityForResponse(data);
+  // Jellyfin's in-process reads take the object itself.
+  if (req.params?.forJellyfin !== '1' && data !== null && typeof data === 'object' && !ArrayBuffer.isView(data)) {
+    return sendJson(req, res, data);
+  }
   res.send(data);
 };
 
@@ -4876,8 +4869,10 @@ require('./lib/collectionExportRoutes').register(addon);
 addon.get("/stremio/:userUUID/manifest.json", async function (req, res) {
     const { userUUID } = req.params;
     try {
-        // Load config from database
-        const config = await database.getUserConfig(userUUID);
+        const config = await loadRouteConfig(userUUID).catch((error) => {
+            if (error?.code === 'CONFIG_NOT_FOUND') return null;
+            throw error;
+        });
         if (!config) {
             consola.debug(`[Manifest] No config found for user: ${userUUID}`);
             res.setHeader('Access-Control-Allow-Origin', '*');
@@ -4897,8 +4892,6 @@ addon.get("/stremio/:userUUID/manifest.json", async function (req, res) {
         const viewerConfig = profile?.id ? scopeConfigToProfile(config, userUUID, profile.id) : undefined;
 
         const { tags, unknown: unknownTags } = resolveManifestTags(config, tagQueryOf(req));
-        req.manifestTags = tags;
-        req.manifestHiddenTags = hiddenTagsOf(req);
         // The cap itself applies to catalog and search requests, not to the manifest.
         // It is resolved here anyway so an install URL can be checked before it is used.
         const installFilters = resolveInstallFilters(config, {
@@ -4926,9 +4919,6 @@ addon.get("/stremio/:userUUID/manifest.json", async function (req, res) {
             require('./lib/stremioEventStatus').noteManifest(userUUID, profile?.id ?? '');
         }
 
-        // Pass config to request object for ETag generation
-        req.userConfig = config;
-        
         // Add configVersion to manifest for cache busting when language changes
         if (config.configVersion) {
             manifest.configVersion = config.configVersion;
@@ -8794,19 +8784,7 @@ addon.post("/api/dashboard/maintenance/execute", requireDashboardAdmin, async (r
     let result: any = { success: false, message: '' };
     
     // Handle maintenance tasks
-    if (taskId === 1) { // Clear expired cache entries
-      if (action === 'restart' || action === 'enable') {
-        try {
-          const dashboardApi = getDashboardAPI();
-          result = await dashboardApi.clearExpiredCacheEntries();
-        } catch (error) {
-          consola.error('[Maintenance Task] Error clearing expired cache:', error);
-          result = { success: false, message: `Failed to clear expired cache: ${error.message}` };
-        }
-      } else if (action === 'stop') {
-        result = { success: true, message: 'Cache cleanup task completed' };
-      }
-    } else if (taskId === 2) { // Update anime-list XML
+    if (taskId === 2) { // Update anime-list XML
       if (action === 'restart' || action === 'enable') {
         try {
           const { forceUpdateAnimeListXml } = require('./lib/anime-list-mapper');
@@ -8927,27 +8905,7 @@ addon.post("/api/dashboard/maintenance/execute", requireDashboardAdmin, async (r
         const { stopComprehensiveWarming } = require('./lib/comprehensiveCatalogWarmer');
         result = stopComprehensiveWarming();
       }
-    } else if (taskId === 10) { // Cache Cleanup Scheduler Control
-      const { getCacheCleanupScheduler } = require('./lib/cacheCleanupScheduler');
-      const scheduler = getCacheCleanupScheduler();
-      
-      if (action === 'restart' || action === 'enable') {
-        if (scheduler) {
-          scheduler.start();
-          result = { success: true, message: 'Cache cleanup scheduler started' };
-        } else {
-          result = { success: false, message: 'Cache cleanup scheduler not available' };
-        }
-      } else if (action === 'stop') {
-        if (scheduler) {
-          scheduler.stop();
-          result = { success: true, message: 'Cache cleanup scheduler stopped' };
-        } else {
-          result = { success: false, message: 'Cache cleanup scheduler not available' };
-        }
-      }
     } else {
-      // Handle other maintenance tasks (cache cleanup, etc.)
       result = { success: false, message: 'Task execution not implemented yet' };
     }
     
