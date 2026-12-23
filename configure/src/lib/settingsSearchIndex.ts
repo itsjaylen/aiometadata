@@ -101,6 +101,12 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: ['stream', 'addon', 'aiostreams', 'override', 'per person'],
   },
   {
+    id: 'people.ownContinueWatchingImage', section: 'people', anchor: null, requires: 'jellyfin',
+    label: "A Person's Own Continue Watching Image",
+    description: 'The art one person sees in Continue Watching and Next Up instead of the one set for everyone.',
+    keywords: ['next up', 'art', 'thumbnail', 'landscape', 'background', 'poster', 'override', 'per person'],
+  },
+  {
     id: 'people.continueWatching', section: 'people', anchor: 'main.tracking',
     label: 'Continue Watching From',
     description: 'Which tracker Continue Watching and Next Up read from.',
@@ -662,6 +668,12 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: ['jellyfin', 'skip', 'intro', 'credits', 'recap', 'markers', 'aniskip', 'introdb'],
   },
   {
+    id: 'jellyfin.themeSongs', section: 'jellyfin', anchor: 'theme-songs',
+    label: 'Anime Theme Songs',
+    description: "Plays an anime's opening on its page in Jellyfin apps.",
+    keywords: ['jellyfin', 'theme', 'music', 'song', 'opening', 'soundtrack', 'anime', 'animethemes'],
+  },
+  {
     id: 'jellyfin.resolveOnOpen', section: 'jellyfin', anchor: 'resolve-on-open',
     label: 'Wait for Streams on Open',
     description: "Load a title's versions as soon as it opens.",
@@ -686,10 +698,22 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: ['jellyfin', 'upcoming', 'missing', 'episodes'],
   },
   {
+    id: 'jellyfin.continueWatchingImage', section: 'jellyfin', anchor: 'continue-watching-image',
+    label: 'Continue Watching Image',
+    description: 'The art shown in Continue Watching and Next Up on Jellyfin apps.',
+    keywords: ['jellyfin', 'next up', 'resume', 'art', 'thumbnail', 'landscape', 'background', 'poster', 'url pattern'],
+  },
+  {
     id: 'jellyfin.upcomingRow', section: 'jellyfin', anchor: 'upcoming-row',
     label: 'Upcoming Row',
     description: 'What the Jellyfin Upcoming row lists.',
     keywords: ['jellyfin', 'next up', 'airing', 'calendar'],
+  },
+  {
+    id: 'jellyfin.popularReleases', section: 'jellyfin', anchor: 'popular-releases',
+    label: 'Popular Releases on the Calendar',
+    description: 'Popular films coming out digitally or in cinemas, on Jellyfin calendars.',
+    keywords: ['jellyfin', 'calendar', 'digital', 'cinema', 'theater', 'movies', 'films', 'upcoming', 'release'],
   },
   {
     id: 'jellyfin.similarTitles', section: 'jellyfin', anchor: 'similar-titles',

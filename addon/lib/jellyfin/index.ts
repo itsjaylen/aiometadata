@@ -49,12 +49,13 @@ import { createRedisStore } from './syncplay/store';
 import { noteDefaultSource, noteGroupPlaying, preferGroupRelease, recordedDefaultFirst } from './syncplay/releases';
 import { deviceBack, deviceGone, leaveOnLogout, memberFor, registerSyncPlay, registerSyncPlayPublic, startSweep, type SyncPlayDeps } from './syncplay/routes';
 import { artTag, imageTag, isWideTag } from './imageTags';
-import { ANIME_TAG, buildEpisodes, buildEpisodesOf, episodeIdOf, episodeVideos, buildSeasons, withSeasonAnimeIds, fetchCatalogPage, fetchMeta, fetchWindow, servedOrder, filterByIncludeTypes, typesNarrowNothing, hasWantedTag, isAnimeCatalogType, sortItems, wantedTags, includeTypesFilter, listFilterKey, officialRatingOf, buildEpisode, findEpisodeVideo, knownCatalogLength, metaToBaseItem, pageChildren, pageEpisodes, ratingFields, recallArt, recallImages, rememberArt, rememberImages, sortNameFor, warmCatalogLengths, isLandscapeCatalog, showLandscape, productionYear, originalLanguage, studioDescriptorsOf, wantedYears, extraFiltersOf, type Window } from './items';
+import { ANIME_TAG, buildEpisodes, buildEpisodesOf, episodeIdOf, episodeVideos, buildSeasons, withSeasonAnimeIds, fetchCatalogPage, fetchMeta, fetchWindow, servedOrder, filterByIncludeTypes, typesNarrowNothing, hasWantedTag, isAnimeCatalogType, sortItems, wantedTags, includeTypesFilter, listFilterKey, officialRatingOf, buildEpisode, findEpisodeVideo, knownCatalogLength, metaToBaseItem, pageChildren, pageEpisodes, ratingFields, recallArt, recallImages, rememberImages, rememberListedArt, followsTag, hasArt, sortNameFor, warmCatalogLengths, isLandscapeCatalog, showLandscape, productionYear, originalLanguage, studioDescriptorsOf, wantedYears, extraFiltersOf, type Window } from './items';
 import { dashedGuid, encodeJellyfinId, normaliseJellyfinId, parseStremioId, stremioIdFor } from './ids';
-import { canPlay, coalesce, defaultToOriginalAudio, fetchStreams, FULL_SUPPORT, isOriginalLanguage, playSupportOf, type PlaySupport, fileFor, languageCode, languageName, mediaSourceFor, normaliseStreamBase, forgetDuration, placeholderMediaSource, recallDuration, recallFailure, recallIssued, recallStreams, rememberDuration, rememberIssued, rememberFailure, rememberStreams, runtimeTicksFrom, streamClient, streamsState, streamUserAgent, toNotice, toPlayable, type StreamClient } from './streams';
+import { canPlay, coalesce, defaultToOriginalAudio, fetchStreams, FULL_SUPPORT, isOriginalLanguage, playSupportOf, type PlaySupport, fileFor, languageCode, languageName, mediaSourceFor, normaliseStreamBase, forgetDuration, placeholderMediaSource, recallDuration, recallFailure, recallIssued, recallStreams, rememberDuration, rememberIssued, rememberFailure, rememberStreams, runtimeTicksFrom, streamClient, streamsState, streamUserAgent, toNotice, toPlayable, visualTagsOf, type StreamClient } from './streams';
 import { fetchAddonSubtitles, formatOf, pickStreamFirst, type PreferredLanguages, recallOffered, rememberOffered, subtitleBody, subtitleCodecFor, subtitleExtensionOf, subtitleFormatFor, subtitleLanguage, type SubtitleTrack } from './subtitles';
 import { subtitleLanguageName, subtitleMenuTitles } from './subtitles';
 import { heldNextUp, memoNextUp, resumeSnapshot, resumeUserData } from './resume';
+import { withRowArt } from './rowArt';
 import { animeSequels } from './sequels';
 import { listSeasonFingerprints, saveSeasonFingerprint } from './fingerprints';
 import { isAnimeTitle, showIdentity } from './canonicalIds';
@@ -70,6 +71,7 @@ import { allBoxSets, boxSetGenres, boxSetMembers, boxSetsDeep, boxSetsFor, boxSe
 import { applyWatchlistState, entryItemType, orderWatchlist, setWatchlisted, watchlistEntries, watchlistItems } from './watchlist';
 import { asksForFavourites, asksForResumable, carriesProviderId, chainPicks, excludedKey, excludedTitles, facetsOf, imdbKindsOf, listTotal, oneTitlePerNumber, providerIdsAsked, studioFilterOf, titleIdsFor, withoutTitles, yearItems } from './libraryFilters';
 import { studioListing, yearListing } from './discoverPages';
+import { filmKeys, oneDatePerFilm, popularReleases, popularReleasesKey } from './popularReleases';
 import { hasTmdbKey } from '../getTmdb';
 import { applyRatings, applyWatchedState, finishedSeries, ownNextUpRows, seriesCountsAmong, upcomingFollowed, watchedAmong, watchedHistory, watchedSnapshot, type NextUpRow, type UpcomingRow } from './watched';
 import { cachedArtwork, heldArtwork, type Artwork } from './artwork';
@@ -77,9 +79,11 @@ import { oneIdAsked, withCriticRatings } from './criticRatings';
 import { ImageQueueFull, SIZED_WIDTH, imageQueueFull, inImageSlot, shrinkToWidth, widthStep } from '../posterCache/resize';
 import { IMAGE_CSP } from '../posterCache/proxyResponse';
 import { registerStubs } from './stubs';
+import { registerThemeSongs } from './themeSongs';
 import { createAddonReader, hash as addonHash } from './addonReader';
 import { liveTvEnabled, liveTvFor, liveTvReady, liveTvRecall, type GateDeps } from './livetv/gate';
 import { registerLiveTv } from './livetv/routes';
+import { noteFilmVersion, registerIntros } from './intros';
 import { liveAllowed, liveFavourite, liveGroups, liveItem, livePlayback, liveSearch, liveTvViewFor, type HandlerDeps } from './livetv/handlers';
 import { livePrimaryKind, liveTvViewId } from './livetv/items';
 import { liveReportGuard } from './livetv/reports';
@@ -95,6 +99,7 @@ import { audioLanguagesFor, clientPlayedAt, forgetUserSettings, liveSessionsFor,
 const database: any = require('../database');
 
 const logger = consola.withTag('Jellyfin');
+const TOKEN_PARAM = /([?&](?:api_?key|token|x-emby-token|x-mediabrowser-token)=)[^&#]*/gi;
 
 const NUMERIC_ORDER = new Intl.Collator(undefined, { numeric: true });
 const NEXT_UP_LOOKAHEAD = 3;
@@ -626,7 +631,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
   });
 
   router.use((req: any, res: any, next: any) => {
-    const query = req.originalUrl.includes('?') ? `?${req.originalUrl.split('?')[1]}` : '';
+    const query = req.originalUrl.includes('?') ? `?${req.originalUrl.split('?')[1]}`.replace(TOKEN_PARAM, '$1***') : '';
     const line = `${req.method} ${req.path}${query}`;
     const started = process.hrtime.bigint();
     res.once('finish', () => {
@@ -2337,6 +2342,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
       const picked = withIds.filter((s: any) => normaliseJellyfinId(s.Id) === normaliseJellyfinId(requested));
       if (picked.length) sources = picked;
     }
+    if (descriptor.k === 'movie') noteFilmVersion(req, itemId, sources !== withIds ? sources[0].Id : null);
 
     if (!sources.length) {
       res.json({ MediaSources: [], PlaySessionId: randomUUID(), ErrorCode: 'NoCompatibleStream' });
@@ -2395,7 +2401,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
       return;
     }
     res.set('Content-Type', converted.contentType);
-    res.set('Cache-Control', 'private, max-age=3600');
+    res.set('Cache-Control', converted.cacheable === false ? 'no-store' : 'private, max-age=3600');
     res.send(converted.body);
   };
 
@@ -2499,6 +2505,32 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
     logger.debug(`Redirecting ${itemId} to its source`);
     res.redirect(302, chosen.Path);
   };
+
+  registerIntros(router, {
+    loadConfig,
+    isPlayableFilm: async (req, rawId) => {
+      const { descriptor } = await unwrapMarker(rawId);
+      return descriptor?.k === 'movie' && !(await aboveCap(req, descriptor)) && !(await outsideViewingHours(req));
+    },
+    filmVersions: async (req, rawId) => {
+      const { itemId, descriptor } = await unwrapMarker(rawId);
+      const sources = await groupOrdered(req, itemId, await resolveMediaSources(req, descriptor, null));
+      // Tags are held by release id, which the default version trades for the film's.
+      const tags = sources.map((source) => visualTagsOf(String(source.Id ?? '')));
+      return (await withDefaultSourceId(sources, itemId, req)).map((source, index) => ({ source, visualTags: tags[index] }));
+    },
+    serverIdFor,
+  });
+
+  registerThemeSongs(router, {
+    loadConfig,
+    titleOf: async (req, rawId) => {
+      const { descriptor } = await unwrapMarker(rawId);
+      const titled = descriptor && ['movie', 'series', 'season', 'episode'].includes(descriptor.k);
+      return titled && !(await aboveCap(req, descriptor)) ? descriptor : null;
+    },
+    serverIdFor,
+  });
 
   router.get(
     [
@@ -2742,7 +2774,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
     return (found ?? []).map((title: any) => {
       const item = metaToBaseItem({ id: title.imdbId, type: title.kind, name: title.title, releaseInfo: title.year ? String(title.year) : undefined }, title.kind, serverId, null);
       const poster = `https://images.metahub.space/poster/medium/${title.imdbId}/img`;
-      rememberArt(poster);
+      void rememberListedArt(serverId, String(item.Id), poster);
       item.ImageTags = { ...item.ImageTags, Primary: imageTag(poster) };
       return item;
     });
@@ -2952,7 +2984,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
     const config = (await loadConfig(req).catch(() => null)) ?? {};
 
     const known = await recallImages(scope, itemId);
-    if (known) return known;
+    if (hasArt(known)) return known;
 
     const descriptor = await decodeJellyfinId(itemId);
     if (!descriptor) return undefined;
@@ -3063,7 +3095,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
       : kind === 'thumb' ? images?.thumb
       : undefined;
     const named = tag ? artTag(tag) : '';
-    if (named && (!url || imageTag(url) !== named)) {
+    if (named && (!url || imageTag(url) !== named) && followsTag(images, named)) {
       url = (await recallArt(named)) ?? url;
     }
 
@@ -3532,7 +3564,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
     const shown = new Set<string>();
     const distinct = items.filter((item) => !shown.has(item.Id) && shown.add(item.Id));
     const shelf = distinct.filter(keepsUnderProfileCap(config));
-    res.json(itemList(shelf, rows.length, startIndex));
+    res.json(itemList(await withRowArt(shelf, config, serverId), rows.length, startIndex));
     warmSeriesMetas(req, userUUID, shelf);
   }
   router.get(['/UserItems/Resume', '/Users/:userId/Items/Resume'], resumeHandler);
@@ -3658,7 +3690,8 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
       shelfKey,
     });
     const page = found.slice(startIndex, startIndex + limit);
-    res.json(itemList(page, found.length, startIndex));
+    // A show's own page keeps its episode's picture.
+    res.json(itemList(series ? page : await withRowArt(page, config, serverIdFor(userUUID)), found.length, startIndex));
     warmSeriesMetas(req, userUUID, page);
   });
 
@@ -4110,15 +4143,17 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
     return home ?? NaN;
   };
 
-  /** Watchlisted films, from every watchlist, whose release date passes `keep`. */
-  const watchlistFilms = async (userUUID: string, config: any, keep: (at: number) => boolean, seen: Set<string> = new Set()): Promise<any[]> => {
+  /** Watchlisted films, from every watchlist, whose release date passes `keep`. `listed` gathers every film read, kept or not. */
+  const watchlistFilms = async (userUUID: string, config: any, keep: (at: number) => boolean, seen: Set<string> = new Set(), listed: Set<string> = new Set()): Promise<any[]> => {
     const serverId = serverIdFor(userUUID);
     const filmLimit = envInt('JELLYFIN_UPCOMING_WATCHLIST_LIMIT', 100, 1);
     const byHome = datesFilmsByHomeRelease(config);
     const films: any[] = [];
     const addFilm = async (meta: any, type: string) => {
       const item = metaToBaseItem(meta, type, serverId, null);
-      if (item.Type !== 'Movie' || seen.has(item.Id)) return;
+      if (item.Type !== 'Movie') return;
+      for (const key of filmKeys(meta)) listed.add(key);
+      if (seen.has(item.Id)) return;
       const at = await filmOutAt(userUUID, meta, Date.parse(item?.PremiereDate || ''), byHome);
       if (!keep(at) || seen.has(item.Id)) return;
       if (keepsAnimeOnly(config) && !isAnimeTitle(String(meta.id), 'movie')) return;
@@ -4135,10 +4170,10 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
       const listedFilms = catalog.type === 'all' ? window.items.filter((meta: any) => meta?.type === 'movie') : window.items;
       await mapWithConcurrency(listedFilms, shelfConcurrency(), (meta: any) => addFilm(meta, catalog.type === 'all' ? 'movie' : catalog.type));
     });
-    const listed = (await watchlistEntries(userUUID, config, filmLimit).catch(() => ({ entries: [] as any[] }))).entries
+    const saved = (await watchlistEntries(userUUID, config, filmLimit).catch(() => ({ entries: [] as any[] }))).entries
       .filter((entry: any) => entryItemType(entry) === 'Movie')
       .slice(0, filmLimit);
-    await mapWithConcurrency(listed, shelfConcurrency(), async (entry: any) => {
+    await mapWithConcurrency(saved, shelfConcurrency(), async (entry: any) => {
       const meta = await fetchMeta(userUUID, 'movie', entry.metaId).catch(() => null);
       if (meta) await addFilm(meta, 'movie');
     });
@@ -4148,12 +4183,13 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
   const heldCalendar = async (userUUID: string, config: any, from: number, to: number, withFilms = false): Promise<any[]> => {
     const digest = (await watchedSnapshot(userUUID, config)).fingerprint;
     const blockMs = envInt('JELLYFIN_CALENDAR_BLOCK_DAYS', 120, 7) * 24 * 60 * 60 * 1000;
+    const popular = withFilms ? popularReleasesKey(config) : '';
     const starts: number[] = [];
     for (let start = Math.floor(from / blockMs) * blockMs; start <= to; start += blockMs) starts.push(start);
     let whole: Promise<any[]> | null = null;
     const span = () => (whole ??= buildCalendar(userUUID, config, starts[0], starts[starts.length - 1] + blockMs - 1, withFilms));
     const blocks = await Promise.all(starts.map((start) => {
-      const memoKey = `${userUUID}:${profileKey(config)}:calendar:${start}:${blockMs}:${digest}${withFilms ? (datesFilmsByHomeRelease(config) ? ':films-home' : ':films') : ''}`;
+      const memoKey = `${userUUID}:${profileKey(config)}:calendar:${start}:${blockMs}:${digest}${withFilms ? (datesFilmsByHomeRelease(config) ? ':films-home' : ':films') : ''}${popular}`;
       const inBlock = (item: any) => {
         const at = Date.parse(item?.PremiereDate || '');
         return at >= start && at < start + blockMs;
@@ -4161,10 +4197,11 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
       return memoNextUp(userUUID, memoKey, async () => (await span()).filter(inBlock), (built) =>
         built.length === 0 ? Date.now() + envInt('JELLYFIN_CALENDAR_EMPTY_TTL', 30, 1) * 1000 : null);
     }));
-    return blocks.flat().filter((item) => {
+    const inRange = blocks.flat().filter((item) => {
       const at = Date.parse(item?.PremiereDate || '');
       return at >= from && at <= to;
     });
+    return popular ? oneDatePerFilm(inRange) : inRange;
   };
   calendarReader = heldCalendar;
 
@@ -4252,7 +4289,11 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
       seenEpisodes.add(episode.Id);
       dated.push(episode);
     }
-    if (withFilms) dated.push(...(await watchlistFilms(userUUID, config, (at) => Number.isFinite(at) && at >= from && at <= to)));
+    if (withFilms) {
+      const listed = new Set<string>();
+      dated.push(...(await watchlistFilms(userUUID, config, (at) => Number.isFinite(at) && at >= from && at <= to, undefined, listed)));
+      dated.push(...(await popularReleases(userUUID, config, serverId, from, to, listed)));
+    }
 
     await applyWatchedState(dated, snapshot, userUUID, profile);
     return dated

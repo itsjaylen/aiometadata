@@ -10,12 +10,14 @@ import { SettingRow } from '@/components/settings/SettingRow';
 import { Segmented } from '@/components/settings/Segmented';
 import { Step } from '@/components/settings/StepTimeline';
 import { Face } from '@/components/users/Face';
+import { ContinueWatchingArtSelect } from '@/components/jellyfin/ContinueWatchingArtSelect';
 import { ClientPasswordCard } from '@/components/jellyfin/ClientPasswordCard';
 import { OwnPageCard } from '@/components/jellyfin/OwnPageCard';
 import { PeopleList } from '@/components/jellyfin/PeopleList';
 import { QuickConnectCard } from '@/components/jellyfin/QuickConnectCard';
 import { StreamAddonField } from '@/components/jellyfin/StreamAddonField';
 import { SkipMarkersCard } from '@/components/jellyfin/SkipMarkersCard';
+import { IntrosCard } from '@/components/jellyfin/IntrosCard';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useSave } from '@/contexts/SaveContext';
 import { jellyfinServerAddress, useJellyfinServer } from '@/hooks/useJellyfinServer';
@@ -212,6 +214,15 @@ export function JellyfinSettings() {
               onChange={(next) => setConfig((prev) => ({ ...prev, jellyfinMatchReleases: next ? undefined : false }))}
             />
             <SkipMarkersCard />
+            <SwitchRow
+              id="theme-songs"
+              label="Anime theme songs"
+              hint="Plays an anime's opening on its page, in apps with theme music turned on."
+              more="Off by default. Openings come from AnimeThemes, asked by the anime's MyAnimeList or AniList id, and each season gets its own. Apps load the song from AnimeThemes, or through this server if its owner has set that. Other shows and films have none. Turn on theme music in the app as well."
+              checked={config.jellyfinThemeSongs === 'animethemes'}
+              onChange={(next) => setConfig((prev) => ({ ...prev, jellyfinThemeSongs: next ? 'animethemes' : undefined }))}
+            />
+            <IntrosCard />
           </div>
         </Step>
 
@@ -232,6 +243,21 @@ export function JellyfinSettings() {
               more="On by default. Episodes that have not aired yet are sent as missing, so apps that support it show them as upcoming and do not offer to play them. Turn off to keep them playable, for when a stream addon has an episode early."
               checked={config.jellyfinMarkUnaired !== false}
               onChange={(next) => setConfig((prev) => ({ ...prev, jellyfinMarkUnaired: next ? undefined : false }))}
+            />
+            <DetailRow
+              id="continue-watching-image"
+              className="px-4 py-4"
+              controlClassName="w-full sm:w-auto"
+              label="Continue Watching image"
+              description="The art shown in Continue Watching and Next Up. A person can have their own in People."
+              more="App's choice leaves each app to pick between the episode's thumbnail and the show's art, as they do now. Any other choice uses that art from Art Providers, including your URL pattern for it if you set one. A title without that art keeps the app's choice, and so do films when Episode thumbnail is picked. Most apps draw these rows as wide cards, so a poster may be cropped. Other pages keep their usual images."
+              control={
+                <ContinueWatchingArtSelect
+                  id="continue-watching-image-select"
+                  value={config.jellyfinContinueWatchingArt}
+                  onChange={(art) => setConfig((prev) => ({ ...prev, jellyfinContinueWatchingArt: art === 'app' ? undefined : art }))}
+                />
+              }
             />
             <DetailRow
               id="upcoming-row"
@@ -263,6 +289,22 @@ export function JellyfinSettings() {
                   value={config.jellyfinFilmDates ?? 'release'}
                   options={[['release', 'Release'], ['home', 'Home release']]}
                   onChange={(v) => setConfig((prev) => ({ ...prev, jellyfinFilmDates: v === 'home' ? 'home' : undefined }))}
+                />
+              }
+            />
+            <DetailRow
+              id="popular-releases"
+              className="px-4 py-4"
+              controlClassName="w-full sm:w-auto"
+              label="Popular releases on the calendar"
+              description="Adds popular films coming out, on your watchlist or not."
+              more="Digital adds popular films on the day of their first digital, physical or TV release in any country. Cinema adds them on the day they open in your country, taken from your content rating country, or your language when that is not set. Both adds each film once, on its next release. Films on your watchlist keep the date set in Film dates. Shows in apps with a calendar that lists films, and on your own page's calendar and the link you can subscribe to there. The Upcoming row does not change. People with an age limit only get films rated within it."
+              control={
+                <Segmented
+                  label="Popular releases on the calendar"
+                  value={config.jellyfinPopularReleases ?? 'off'}
+                  options={[['off', 'Off'], ['digital', 'Digital'], ['cinema', 'Cinema'], ['both', 'Both']]}
+                  onChange={(v) => setConfig((prev) => ({ ...prev, jellyfinPopularReleases: v === 'off' ? undefined : v }))}
                 />
               }
             />

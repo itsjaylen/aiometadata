@@ -120,6 +120,10 @@ Intro, recap and outro markers are served as media segments, so a client with a 
 
 Each lookup sends the title, season and episode to the service asked. AniSkip is asked under the episode's MyAnimeList entry and number, so an anime browsed by TVDB seasons is translated first; its openings and endings become the intro and outro markers, and its recaps the recap marker. Its submissions are made against one release each, so the file's own length is sent when the stream addon reported it (the metadata's otherwise) and the release nearest to it answers; a length more than a tenth off every known release is a different cut and gets no markers from it. Other users inherit your choice unless their card says otherwise.
 
+### Theme songs
+
+With **Anime theme songs** on, an app that asks for a title's theme music gets the anime's first opening, or its first ending when it has no opening. A season gets its own, and a show gets its first season's. Songs come from [AnimeThemes](https://animethemes.moe), found by the MyAnimeList or AniList entry the title's first episode maps to, and the app is sent to the file there. AnimeThemes does not answer every app; with `JELLYFIN_THEME_SONGS_THROUGH_SERVER` on, this server passes the file on instead, keeping no copy, at up to 4 MB in and out for each play. Titles that are not anime get none, as does an anime AnimeThemes does not have. The files are Opus audio in an Ogg container, so an app has to be able to play those.
+
 ## Watch history
 
 ### What the server records
@@ -182,6 +186,8 @@ Not every tracker holds every kind of state:
 **Next Up** lists the next unwatched episode of shows in progress. From MDBList it is MDBList's own Up Next list, read `JELLYFIN_NEXTUP_MDBLIST_PAGES` pages deep; from Simkl it is the next episode of every show in the Watching list, so a planned, on-hold or dropped show never shows up at its first episode, plus the first episode of the next season of an anime finished, or begun, within `JELLYFIN_NEXTUP_SEQUEL_DAYS` days, since Simkl keeps each anime season as an entry of its own and never moves on to the next; from PublicMetaDB and from plays through this server it is derived from the last finished episode, looking back `JELLYFIN_NEXTUP_OWN_DAYS` days. Specials and unaired episodes are never offered. A candidate that turns out to be finished, unaired or unknown to the metadata is skipped and the page is filled from the ones after it; the reason is in the debug log.
 
 **Upcoming** lists episodes airing within `JELLYFIN_UPCOMING_DAYS` days for every show MDBList lists as followed, plus the shows on the watchlist, plus up to `JELLYFIN_UPCOMING_LOCAL_SHOWS` shows known only from plays here, plus watchlist films not yet released, plus, on Simkl, the next season of an anime the user finished, dated from Simkl's calendar. A next season already on any of the user's Simkl lists is left to that list. The watchlist is read `JELLYFIN_UPCOMING_WATCHLIST_LIMIT` titles deep for shows and for films alike, so a watchlisted show is followed whichever tracker the profile reads. The followed list is kept `JELLYFIN_UPCOMING_TTL` seconds.
+
+**A client's calendar** lists the episodes of the same shows, and the watchlist's films, between the dates it asks for. **Popular releases on the calendar** adds popular films nobody listed: those opening in cinemas in the user's country, those first out digitally, on disc or on TV in any country, or both. The lists come from TMDB by month, along with the release dates of each film in the digital one, and are shared by everyone they read the same for. Only a client that asks its calendar for films shows them.
 
 **Watched ticks** on a film or episode mean the tracker's history, or the playstate table, lists it. A series shows its progress as watched out of aired, counting only regular episodes that have already aired, so a show with specials or a season still airing can reach a full tick. Ticks are applied on library pages, Latest rows and search results alike.
 
@@ -331,6 +337,10 @@ All of these are in the dashboard under **Server**, or as environment variables,
 | `JELLYFIN_MAX_TRAILERS` (env) | `8` | The most trailers offered for a title. |
 | `TRAILER_ADDON_TIMEOUT_MS`, `TRAILER_ADDON_TTL`, `TRAILER_ADDON_EMPTY_TTL` | | How long a trailer addon may take, how long its answer is kept, how long a miss is left alone. |
 | `JELLYFIN_SEGMENTS_TTL` | `604800` | How long an episode's skip markers are kept, found or not. |
+| `JELLYFIN_THEME_SONGS_TTL` | `604800` | How long an anime's theme song is kept, found or not. |
+| `JELLYFIN_THEME_SONGS_THROUGH_SERVER` | `false` | Whether theme songs are passed on through this server instead of apps loading them from AnimeThemes. |
+| `ANIMETHEMES_TIMEOUT_MS` | `5000` | How long a theme song lookup may take. |
+| `ANIMETHEMES_BASE_URL` | | The full GraphQL address of a mirror or self-hosted instance in place of the public API. |
 | `INTRODB_TIMEOUT_MS`, `ANISKIP_TIMEOUT_MS` | `5000` | How long a skip marker lookup on IntroDB or AniSkip may take. |
 | `INTRODB_BASE_URL`, `ANISKIP_BASE_URL` | | A mirror or self-hosted instance in place of the public API. |
 
@@ -369,6 +379,8 @@ All of these are in the dashboard under **Server**, or as environment variables,
 | `JELLYFIN_UPCOMING_TTL` | `21600` | How long the list of followed shows is kept. |
 | `JELLYFIN_UPCOMING_LOCAL_SHOWS` | `60` | Shows known only from local plays checked for an upcoming episode. |
 | `JELLYFIN_UPCOMING_WATCHLIST_LIMIT` (env) | `100` | Watchlist shows checked for an upcoming episode, and watchlist films for a release date. |
+| `JELLYFIN_POPULAR_RELEASES_TTL` | `86400` | How long a month of popular film releases is kept. |
+| `JELLYFIN_POPULAR_RELEASES_MIN_POPULARITY` | `20` | The lowest TMDB popularity a film needs to be added to a calendar as a popular release. |
 | `JELLYFIN_WATCHLIST_MEMO_TTL` | `60` | How long the merged watchlist counts as fresh after a read, on top of the watchlist catalogs' cache. |
 | `JELLYFIN_WATCHLIST_HELD_TTL` | `21600` | How long a watchlist past its memo still answers item favourite flags while it is read again. |
 | `JELLYFIN_WATCHLIST_MEMORY_MB` | `32` | Memory held for tracker watchlists across all configurations. |

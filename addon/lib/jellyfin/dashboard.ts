@@ -1614,6 +1614,8 @@ export async function refreshShow(userUUID: string, metaId: string): Promise<boo
 
 export interface CalendarRow {
   id: string;
+  /** A film: `seriesName` is its own name and the art is its own. */
+  movie: boolean;
   seriesId: string | null;
   seriesName: string;
   name: string | null;
@@ -1632,9 +1634,10 @@ const CALENDAR_SPAN_DAYS = 45;
 function calendarRowsOf(userUUID: string, items: any[]): CalendarRow[] {
   const image = (id: unknown, type: string, tag: unknown): string | null => itemImageUrl(userUUID, id, tag, type);
   return items
-    .filter((item) => item?.Type === 'Episode')
+    .filter((item) => item?.Type === 'Episode' || item?.Type === 'Movie')
     .map((item) => ({
       id: String(item.Id),
+      movie: item.Type === 'Movie',
       seriesId: item.SeriesId ? String(item.SeriesId) : null,
       seriesName: String(item.SeriesName ?? item.Name ?? ''),
       name: item.Name ?? null,
@@ -1643,9 +1646,17 @@ function calendarRowsOf(userUUID: string, items: any[]): CalendarRow[] {
       premiereDate: item.PremiereDate ?? null,
       played: item.UserData?.Played === true,
       still: image(item.Id, 'Primary', item.ImageTags?.Primary),
-      thumb: image(item.ParentThumbItemId, 'Thumb', item.ParentThumbImageTag),
-      backdrop: image(item.ParentBackdropItemId, 'Backdrop', item.ParentBackdropImageTags?.[0]),
-      logo: image(item.ParentLogoItemId, 'Logo', item.ParentLogoImageTag),
+      ...(item.Type === 'Movie'
+        ? {
+            thumb: image(item.Id, 'Thumb', item.ImageTags?.Thumb),
+            backdrop: image(item.Id, 'Backdrop', item.BackdropImageTags?.[0]),
+            logo: image(item.Id, 'Logo', item.ImageTags?.Logo),
+          }
+        : {
+            thumb: image(item.ParentThumbItemId, 'Thumb', item.ParentThumbImageTag),
+            backdrop: image(item.ParentBackdropItemId, 'Backdrop', item.ParentBackdropImageTags?.[0]),
+            logo: image(item.ParentLogoItemId, 'Logo', item.ParentLogoImageTag),
+          }),
     }));
 }
 
@@ -1657,7 +1668,7 @@ export async function dashboardCalendar(userUUID: string, profile: string | null
     // A slow tracker can hold the first read for minutes; the work goes on, and the page asks again.
     let timer: NodeJS.Timeout | undefined;
     const items: any[] | null | 'pending' = await Promise.race([
-      readCalendar(userUUID, config, from, end),
+      readCalendar(userUUID, config, from, end, true),
       new Promise<'pending'>((resolve) => { timer = setTimeout(() => resolve('pending'), envInt('JELLYFIN_DASHBOARD_CALENDAR_WAIT', 15, 1) * 1000); }),
     ]).finally(() => clearTimeout(timer));
     if (items === 'pending') return items;
@@ -1974,6 +1985,11 @@ async function titleWatches(userUUID: string, config: any, meta: any, item: any,
   return out;
 }
 
+/** A network's logo, read on its own because the first lookup of a name can take a while. */
+export async function dashboardNetworkLogo(userUUID: string, profile: string | null, name: string): Promise<{ logo: string | null } | null> {
+  return asProfile(userUUID, profile, async (config) => ({ logo: await require('./yearReview/people').networkLogo(config, name) }));
+}
+
 export async function dashboardTitle(userUUID: string, profile: string | null, ref: { item?: string; id?: string; type?: string }): Promise<any | null> {
   return asProfile(userUUID, profile, async (config) => {
     const itemId = titleItemId(ref);
@@ -2019,6 +2035,8 @@ export async function dashboardTitle(userUUID: string, profile: string | null, r
       genres: Array.isArray(meta.genres) ? meta.genres.map(String) : [],
       certification: item.OfficialRating ? String(item.OfficialRating) : null,
       studios: (Array.isArray(item.Studios) ? item.Studios : []).map((studio: any) => String(studio?.Name ?? '')).filter(Boolean),
+      network: require('./yearReview/facts').names(meta.networks)[0] ?? null,
+      instanceLogo: process.env.ADDON_LOGO_URL?.trim() || null,
       tags: (Array.isArray(item.Tags) ? item.Tags : []).map(String),
       ratings: Array.isArray(rated.aiostreams?.ratings) ? rated.aiostreams.ratings : [],
       score: Number.isFinite(Number.parseFloat(meta.imdbRating)) ? String(meta.imdbRating) : null,

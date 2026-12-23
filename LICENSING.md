@@ -38,10 +38,12 @@ whole folder):
 - `configure/src/components/notifications/**`
 - `addon/lib/catalogKeyArgs.ts`
 - `addon/lib/collectionBuilder/homeOrder.ts`
+- `addon/lib/collectionBuilder/introFormats.ts`
 - `addon/lib/collectionBuilder/mergeModes.ts`
 - `addon/lib/configSession.ts`
 - `addon/lib/dashboardApp.ts`
 - `addon/lib/dashboardKeySession.ts`
+- `addon/lib/signIns.ts`
 - `addon/lib/featureDatabase.ts`
 - `addon/lib/playSources.ts`
 - `addon/lib/tmdbSeriesRuntime.ts`
@@ -82,6 +84,7 @@ whole folder):
 - `configure/src/lib/ownPage.ts`
 - `configure/src/lib/phoneSheet.ts`
 - `configure/src/lib/radioKeys.ts`
+- `configure/src/lib/recommendationJobs.ts`
 - `configure/src/lib/stremioAccount.ts`
 <!-- fsl-paths:end -->
 
