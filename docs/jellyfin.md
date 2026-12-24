@@ -93,6 +93,10 @@ Each version carries what can be read from the stream: resolution and dynamic ra
 
 The stream addon adds parsed data only for a user agent it recognises. `JELLYFIN_STREAM_USER_AGENT` sets what the server sends; for AIOStreams a value starting with `AIOStreams/` is what unlocks it.
 
+### Players that drop the sign-in
+
+Some clients hand the video to a player that leaves out the sign-in token when it fetches the stream, the download or a subtitle. Such a request plays when it carries the `PlaySessionId` a signed-in client was given for that title. It opens that one title, as the user it was given to, so their rating limit, viewing hours and download setting still apply. It stops working when that client signs out, when the user is removed, or after twelve hours (`JELLYFIN_ISSUED_SOURCE_TTL`, seconds). A subtitle address with neither token nor `PlaySessionId` is answered only for a subtitle list a signed-in client was sent within the last hour (`JELLYFIN_SUBTITLE_TTL`). Everything else still needs the token.
+
 ### Subtitles
 
 External subtitles come from two places, both offered as subtitle streams on each version:
@@ -101,6 +105,22 @@ External subtitles come from two places, both offered as subtitle streams on eac
 - every addon in the configuration that declares a subtitle resource, asked with the file's hash, size and name so it can match the release.
 
 Anime titles known under a Kitsu or MyAnimeList id are also asked under their IMDb id, since most subtitle addons only know that one. The subtitle languages a profile chose in its client (its ordered `SubtitleLanguages` list, else `SubtitleLanguagePreference`) come first, up to `JELLYFIN_SUBTITLES_PER_PREFERRED_LANGUAGE` files each. The other languages are spread round-robin so one language with dozens of files does not crowd out the rest: `JELLYFIN_SUBTITLES_PER_LANGUAGE` per language, `JELLYFIN_SUBTITLES_MAX` in total. A stream's own subtitles stay ahead of the addons', picked as they would be without them. A `PlaybackInfo` body with `SkipSubtitles: true` is answered without asking the subtitle addons; asking again for the same version without it adds theirs after the tracks already sent, at the same indexes. SRT, WebVTT, ASS and JSON are converted to whatever the client asks for. Converted text is kept in memory (`JELLYFIN_SUBTITLE_BODY_CACHE_MB`) so a seek or a second device does not fetch the file again.
+
+### Which audio and subtitle a title starts on
+
+Each version names the audio and subtitle track to start on, picked from the settings the user saved in their client:
+
+- **Audio.** With "play default audio track" on, the track the file marks as default. With it off, the first of the user's audio languages the file has, else the file's default. `OriginalLanguage` in that list stands for the language the title was made in, and is followed even with the setting on. A commentary or audio description track is picked only when the file has no other track in that language, or when `AudioTypes` (`main`, `description`, `commentary`) ranks it higher.
+- **Subtitles.** By subtitle mode:
+  - `None`: no subtitle.
+  - `Default`: the file's own default or forced track, in one of the user's subtitle languages when any are set.
+  - `OnlyForced`: a forced track in one of the user's languages, or one with no language tag.
+  - `Always`: a full track in the first of the user's languages that has one, else a forced one.
+  - `Smart`: the same as `Always` when the audio is not in one of the user's subtitle languages, otherwise only a forced track.
+
+Within a language the file's own subtitles come before external ones, then `SubtitleTypes` (`normal`, `sdh`, `forced`, `signs`) decides. An external subtitle is only picked in a language the user set, and never in `Default` mode. With no language set, a forced track the file does not mark as default is only picked in the language of the audio, or with no language tag.
+
+The file's own tracks can only be picked when the stream addon sends the file's real track list. When the languages come from the release name, playback starts on the first audio track and only an external subtitle can be picked.
 
 ### Trailers
 
@@ -294,7 +314,12 @@ Stremio sends add-ons the plays, pauses and stops of its player, and the watched
 
 Posters, backdrops and logos are the ones the configuration already serves. With the [image cache](image-cache.md) on, **Bring Posters to 2:3** (`POSTER_CACHE_SHAPE_POSTERS`, on by default) brings a poster that is not roughly 2:3 to shape before it is stored: a slightly off one is cropped, a landscape one is placed over a blurred fill. This matters in clients that lay posters on a fixed grid, where one wide image otherwise overlaps its neighbours. Without the cache the same shaping is done as the poster is served.
 
-`JELLYFIN_CUSTOM_CSS` is handed to web clients as the server's custom CSS. A theme is one line, an `@import` of its stylesheet.
+Custom CSS has two settings, because Jellyfin's web client and the AIOStreams apps are built differently and CSS written for one does not suit the other:
+
+- `JELLYFIN_CUSTOM_CSS` is handed to Jellyfin web clients as the server's custom CSS. A theme is one line, an `@import` of its stylesheet. The AIOStreams apps do not use it.
+- `JELLYFIN_APP_CUSTOM_CSS` is applied by the AIOStreams apps for everyone who uses this server, like `APP_CUSTOM_CSS` on an AIOStreams server. Jellyfin clients do not use it. Jellyfin themes do not work here; the [AIOStreams CSS reference](https://aiostreams.org/reference/web-app-css/) lists what can be styled. Each person's own CSS applies on top, and anyone can turn the server's off under **Settings → Theme** in the app.
+
+Neither falls back to the other. To style both, set both.
 
 ## Settings
 
@@ -305,7 +330,8 @@ All of these are in the dashboard under **Server**, or as environment variables,
 | Setting | Default | What it does |
 |---|---|---|
 | `JELLYFIN_API_ENABLED` | `false` | Serve the Jellyfin API at `/jellyfin/<configuration>`. |
-| `JELLYFIN_CUSTOM_CSS` | | CSS served to web clients. |
+| `JELLYFIN_CUSTOM_CSS` | | CSS for Jellyfin web clients. |
+| `JELLYFIN_APP_CUSTOM_CSS` | | CSS for the AIOStreams apps. |
 | `JELLYFIN_TOKEN_TTL` (env) | `2592000` | How long a sign-in lasts unused, in seconds. |
 | `JELLYFIN_QUICK_CONNECT_TTL` (env) | `600` | How long a Quick Connect code is valid. |
 | `JELLYFIN_CATALOG_MIN_PAGE` | `10` | A catalog page shorter than this is the last one, so short lists are not asked for pages they do not have. |
@@ -402,7 +428,8 @@ Clients differ in what they ask for, and a few things are worth knowing when a r
 - **Favourites** is the watchlist. Not every client offers a remove-from-favourites action on every screen; the title page's heart is the reliable place.
 - **Playlists** are not served. A client that offers to play a favourite rather than open it is treating the row as a playlist; use the Favourites view.
 - **Web clients** cache the server's views; a library that was just tagged away or added appears after a reload.
-- **AIOStreams' web app** finds more to offer on this server than on plain Jellyfin: the server logo and a link to your configuration, switching between users, marking a show watched up to an episode in one step, dropping a show, the stream addon's own name and description for each version, and looking the versions up again. Switching from any user but the first asks for the configuration password, since another user may be kept to some catalogs or a rating.
+- **AIOStreams' web app** finds more to offer on this server than on plain Jellyfin: the server logo and a link to your configuration, switching between users, marking a show watched up to an episode in one step, dropping a show, the stream addon's own name and description for each version, and looking the versions up again. Its version search, quick filters and badges can also read a version's file name, and with AIOStreams as the stream addon its resolution, quality, tags, languages, release group, indexer, service, SeaDex mark and matched expressions. Switching to a user with a PIN asks for it.
+- **Settings for everyone.** In AIOStreams' app the main user gets **Settings for** at the top of **Settings**, once there is another user. **Everyone** holds defaults for the app's settings and for the audio and subtitle settings, and picking a user changes theirs. A user's own choice wins over everyone's. Other Jellyfin clients start on everyone's audio and subtitle settings too. Audio and subtitle settings saved before this existed count as the user's own only where they differ from Jellyfin's defaults. Users who share the main user's history follow everyone's settings but are not listed. Anyone signed in can switch to a main user without a PIN, so set one to keep these settings to yourself.
 
 ## Troubleshooting
 

@@ -12,7 +12,7 @@ const addon = express();
 //addon.set('trust proxy', true);
 
 const { getCatalog } = require("./lib/getCatalog");
-const { applyCatalogFilters, catalogFiltersActive } = require("./utils/catalogFilters");
+const { applyCatalogFilters, catalogFiltersActive, withUnreleased } = require("./utils/catalogFilters");
 const { cursorKey, cursorAudience, resolveStartPage, fillFilteredPage, fillOnce, isEndOfList, listedTotalOf } = require("./lib/catalogPagination");
 const { registerInProcessRoute } = require("./lib/inProcessRoutes");
 const anilist = require("./lib/anilist");
@@ -4992,7 +4992,8 @@ const catalogRoute = async function (req, res) {
   }
   const { viewerConfigFor } = require('./lib/accounts');
   // Set only by the Jellyfin server's in-process reads, never from the request.
-  const config = applyRatingOverrides(viewerConfigFor(storedConfig, req.params.accountOwner, id), req, userUUID);
+  const viewerConfig = applyRatingOverrides(viewerConfigFor(storedConfig, req.params.accountOwner, id), req, userUUID);
+  const config = req.params.unreleased === '1' ? withUnreleased(viewerConfig) : viewerConfig;
   config.userUUID = userUUID;
   const { tags: requestTags } = resolveManifestTags(storedConfig, tagQueryOf(req));
 
@@ -5189,7 +5190,7 @@ const catalogRoute = async function (req, res) {
     catalogPageSize = 10;
   } else if (cleanId.startsWith('mal.userlist.') || cleanId === 'mal.suggestions') {
     catalogPageSize = parseInt(process.env.CATALOG_LIST_ITEMS_SIZE || '20');
-  } else if (cleanId.includes('mal.')) {
+  } else if (cleanId.startsWith('mal.')) {
     catalogPageSize = parseInt(process.env.MAL_PAGE_SIZE || '25');
   } else if (cleanId === 'anilist.trending' || cleanId.startsWith('anilist.discover')) {
     catalogPageSize = 50;
@@ -7007,7 +7008,13 @@ function setClientDistCacheHeaders(res, filePath) {
 
 addon.use(favicon(path.join(publicDir, 'favicon.png')));
 addon.use('/configure', express.static(clientDistDir, { setHeaders: setClientDistCacheHeaders }));
-addon.use(express.static(publicDir));
+addon.use(express.static(publicDir, {
+  setHeaders(res, filePath) {
+    if (/\.(png|jpe?g|webp|svg)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+    }
+  }
+}));
 addon.use(express.static(clientDistDir, { setHeaders: setClientDistCacheHeaders }));
 
 addon.get(require('./lib/dashboardApp').DASHBOARD_APP_MANIFEST, (req, res) => {
