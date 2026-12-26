@@ -5,6 +5,7 @@ import { episodeOrdersProfile, readsBySeason, seasonNumberingProfile, withEpisod
 import { applyContentRatingProjection, ratingLinkNames, stripRatingLinks } from '../utils/contentRating';
 import { applySeasonNumberingProjection, predatesSeasonNumbering } from './seasonNumberingProjection';
 import type { MetaHashEntry } from './metaHashStore';
+import { originalIdOf } from './collectionBuilder/catalogCopy';
 const redis: any = require('./redisClient');
 const { loadConfigFromDatabase }: any = require('./configApi');
 const consola: any = require('consola');
@@ -852,7 +853,7 @@ function getCatalogContentScope(idOnly: string, catalogType: string, config: any
   if (idOnly.startsWith('simkl.watchlist.all.')) return 'mixed';
 
   if (idOnly === 'mdblist.upnext') return 'series';
-  if (idOnly === 'mdblist.watchlist') return 'mixed';
+  if (['mdblist.watchlist', 'mdblist.favorites', 'mdblist.favorites.anime'].includes(originalIdOf(idOnly))) return 'mixed';
 
   if (idOnly.startsWith('letterboxd.')) return 'mixed';
   if (idOnly === 'publicmetadb.upnext') return 'series';
@@ -1556,8 +1557,8 @@ async function cacheWrapCatalog(userUUID: string, catalogKey: string, method: ()
     showMetaProviderAttribution: config.showMetaProviderAttribution || false,
   };
 
-  const isMDBListWatchlistOrUpNext = idOnly.startsWith('mdblist.watchlist') || idOnly === 'mdblist.upnext' || idOnly.startsWith('mdblist.recommended.');
-  if (isMDBListCatalog && isMDBListWatchlistOrUpNext) {
+  const isMDBListAccountCatalog = idOnly.startsWith('mdblist.watchlist') || idOnly.startsWith('mdblist.favorites') || idOnly === 'mdblist.upnext' || idOnly.startsWith('mdblist.recommended.');
+  if (isMDBListCatalog && isMDBListAccountCatalog) {
     catalogConfig.apiKeys = {
       mdblist: config.apiKeys?.mdblist || process.env.MDBLIST_API_KEY || process.env.BUILT_IN_MDBLIST_API_KEY || ''
     };
