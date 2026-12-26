@@ -4,6 +4,8 @@ import { useMemo, useCallback } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
 import { MAX_TAG_NAME_LENGTH, type CatalogConfig, type JellyfinUser, type TagDef, type TagColorKey } from '@/contexts/config';
 import { nextTagColor } from '@/lib/tagColors';
+import { sortTags } from '@/lib/sortTags';
+import type { BuilderEntry } from '@shared/types';
 
 const catalogKey = (c: CatalogConfig) => `${c.id}-${c.type}`;
 
@@ -21,6 +23,15 @@ const mapSearchTags = (
   }
   return Object.keys(out).length ? out : undefined;
 };
+
+const mapCollectionTags = (
+  collections: BuilderEntry[] | undefined,
+  fn: (list: string[]) => string[]
+): BuilderEntry[] | undefined => collections?.map(entry => {
+  if (!entry.tags?.length) return entry;
+  const next = fn(entry.tags);
+  return { ...entry, tags: next.length ? next : undefined };
+});
 
 /** A person's shown and hidden tags with `fn` applied, keeping an emptied list unset as the editor does. */
 function mapPeopleTags<T extends { jellyfinUserTags?: string[]; jellyfinUserHiddenTags?: string[]; jellyfinUsers?: JellyfinUser[] }>(
@@ -56,7 +67,7 @@ const cleanFilters = (filters?: TagFilters): TagFilters => {
 export function useCatalogTags() {
   const { config, setConfig } = useConfig();
 
-  const tags = useMemo<TagDef[]>(() => config.tags ?? [], [config.tags]);
+  const tags = useMemo<TagDef[]>(() => sortTags(config.tags ?? []), [config.tags]);
 
   const tagCounts = useMemo<Record<string, number>>(() => {
     const counts: Record<string, number> = {};
@@ -91,6 +102,7 @@ export function useCatalogTags() {
             ? { ...c, tags: c.tags.map(t => (sameTag(t, oldName) ? clean : t)) }
             : c
         ),
+        collections: mapCollectionTags(prev.collections, list => list.map(t => (sameTag(t, oldName) ? clean : t))),
         search: { ...prev.search, tags: mapSearchTags(prev.search?.tags, list => list.map(t => (sameTag(t, oldName) ? clean : t))) },
         ...mapPeopleTags(prev, list => list.map(t => (sameTag(t, oldName) ? clean : t))),
       };
@@ -125,6 +137,7 @@ export function useCatalogTags() {
       catalogs: prev.catalogs.map(c =>
         c.tags?.some(t => sameTag(t, name)) ? { ...c, tags: c.tags.filter(t => !sameTag(t, name)) } : c
       ),
+      collections: mapCollectionTags(prev.collections, list => list.filter(t => !sameTag(t, name))),
       search: { ...prev.search, tags: mapSearchTags(prev.search?.tags, list => list.filter(t => !sameTag(t, name))) },
       ...mapPeopleTags(prev, list => list.filter(t => !sameTag(t, name))),
     }));

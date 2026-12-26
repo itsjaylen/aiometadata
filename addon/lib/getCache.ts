@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-AIOMetadata-FSL-linking
 // Copyright (C) 2021-2026 cedya77 and AIOMetadata contributors, see NOTICE
 import { LRUCache } from 'lru-cache';
-import { readsBySeason, seasonNumberingProfile, withEpisodeOrder } from '../utils/episodeOrder';
+import { episodeOrdersProfile, readsBySeason, seasonNumberingProfile, withEpisodeOrder } from '../utils/episodeOrder';
 import { applyContentRatingProjection, ratingLinkNames, stripRatingLinks } from '../utils/contentRating';
 import { applySeasonNumberingProjection, predatesSeasonNumbering } from './seasonNumberingProjection';
 import type { MetaHashEntry } from './metaHashStore';
@@ -69,7 +69,7 @@ function parsePositiveIntEnv(envValue: any, defaultValue: number, minValue: numb
 
 const { withEpoch, withGlobalEpoch }: any = require('./cacheEpoch');
 const { clampTtlToWarmWindow }: any = require('./catalogWarmWindow');
-const { endPageTtlSeconds }: any = require('./catalogPagination');
+const { endPageTtlSeconds, PARTIAL_LIST_TTL }: any = require('./catalogPagination');
 const { clampMetaTtlToAirWindow }: any = require('./metaAirWindow');
 const {
   isRefreshAheadEnabled,
@@ -777,7 +777,13 @@ async function cacheWrapGlobalInternal(key: string, method: () => Promise<any>, 
     }
 
     if (result !== null && result !== undefined) {
-      await redis.set(versionedKey, await encodeCachePayload(result), 'EX', finalTtl);
+      try {
+        await redis.set(versionedKey, await encodeCachePayload(result), 'EX', finalTtl);
+      } catch (err: any) {
+        if (!options.returnUnsaved) throw err;
+        updateCacheHealth(versionedKey, 'error', false);
+        globalCacheLogger.warn(`Redis SET error for key ${versionedKey}:`, err.message);
+      }
         }
       } else {
         globalCacheLogger.debug(`[Global-Cache] Skipping cache for ${versionedKey} (TTL: 0)`);
@@ -1024,14 +1030,22 @@ function hashProfile(profile: any): string {
 
 function getMetaSmartLockContextHash(config: any, metaId: string, type: string | null, includeVideos: boolean, useShowPoster: boolean): string {
   const seasonNumbering = seasonNumberingProfile(config);
+  const episodeOrders = episodeOrdersProfile(config);
+  const cacheContext = getMetaCacheContext(config, metaId, type, useShowPoster);
+  // A show under any id can map to an anime; where the context holds these settings already, its keys stay.
+  const { skipFiller, skipRecap, allowEpisodeMarking } = type === 'movie' || cacheContext.videoOptions.mal ? {} as any : config.mal ?? {};
   return hashConfig({
-    cacheContext: getMetaCacheContext(config, metaId, type, useShowPoster),
+    cacheContext,
     projection: {
       blurThumbs: config.blurThumbs || false,
       displayAgeRating: config.displayAgeRating || false,
       ...(config.animeEpisodeDates && config.animeEpisodeDates !== 'provider' ? { animeEpisodeDates: config.animeEpisodeDates } : {}),
       ...(config.mal?.skipMixedFiller ? { skipMixedFiller: true } : {}),
+      ...(skipFiller ? { skipFiller: true } : {}),
+      ...(skipRecap ? { skipRecap: true } : {}),
+      ...(allowEpisodeMarking ? { allowEpisodeMarking: true } : {}),
       ...(seasonNumbering ? { seasonNumbering } : {}),
+      ...(episodeOrders ? { episodeOrders } : {}),
     },
     includeVideos: !!includeVideos,
   });
@@ -1787,6 +1801,7 @@ async function cacheWrapCatalog(userUUID: string, catalogKey: string, method: ()
       if (!error && result?.endOfList === true && Array.isArray(result.metas) && result.metas.length === 0) {
         return { type: 'EMPTY_RESULT', ttl: endTtl };
       }
+      if (!error && result?.partial === true) return { type: 'PARTIAL_LIST', ttl: Math.min(writeTTL, PARTIAL_LIST_TTL) };
       return classifyPage(result, error, cacheKey);
     },
   };
@@ -2888,18 +2903,26 @@ async function clearCache(key: string): Promise<number | undefined> {
   }
 }
 
-function generateAniListCatalogCacheKey(username: string, listName: string, page: number, sort: string | null = null, scope: string = ''): string {
+function generateAniListCatalogCacheKey(username: string, listName: string, page: number | 'all', sort: string | null = null, scope: string = ''): string {
   const sortSuffix = sort ? `:${sort}` : '';
   return `anilist-catalog:${username}:${listName}:page${page}${sortSuffix}${scope ? `:${scope}` : ''}`;
 }
 
-async function cacheWrapAniListCatalog(username: string, listName: string, page: number, method: () => Promise<any>, customTTL: number | null = null, options: any = {}, sort: string | null = null, scope: string = ''): Promise<any> {
+async function cacheWrapAniListCatalog(username: string, listName: string, page: number | 'all', method: () => Promise<any>, customTTL: number | null = null, options: any = {}, sort: string | null = null, scope: string = ''): Promise<any> {
   const ttl = customTTL !== null ? customTTL : ANILIST_CATALOG_TTL();
   const key = generateAniListCatalogCacheKey(username, listName, page, sort, scope) + (customTTL !== null ? `:ttl:${ttl}` : '');
 
   cacheLogger.debug(`[AniList] Cache key: ${key}, TTL: ${ttl}s`);
 
-  return cacheWrap(key, method, ttl, options);
+  const classify = options.resultClassifier || classifyResult;
+  const resultClassifier = (result: any, error: any, cacheKey: string | null) => {
+    const base = classify(result, error, cacheKey);
+    return error && base.type !== 'NOT_FOUND'
+      ? { type: 'TEMPORARY_ERROR', ttl: ERROR_TTL_STRATEGIES.TEMPORARY_ERROR }
+      : base;
+  };
+
+  return cacheWrap(key, method, ttl, { ...options, resultClassifier });
 }
 
 export {

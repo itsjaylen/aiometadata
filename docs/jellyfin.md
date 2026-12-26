@@ -46,7 +46,7 @@ The server shows a list of users on the sign-in screen, the way a household's Je
 - **Accounts.** A user who is someone else can connect their own Simkl, MDBList, PublicMetaDB, AniList and MyAnimeList. Once any is connected, everything they play, mark, drop or heart goes to those accounts alone, their shelves read from them, and your trackers are neither read nor written for them. Each account has its own **Watch tracking** switch and **Movies** and **Series** filters; **It counts as watched** in **Watch Tracking** applies to everyone. Simkl can be connected with a PIN typed on the user's own phone. **You, on fewer catalogs** can't be picked while accounts are connected.
 - **Continue Watching from**, **Watchlist** and **Skip intro and credits**, explained in the sections below. Each card carries its own copies, so a user who is you can still read a different watchlist shelf or a different skip source.
 - **Jellyfin.** The **Jellyfin** part of the card holds the user's PIN, a stream addon and skip source of their own, and when a title counts as watched for them. The stream addon and skip source in step 3 of the **Jellyfin** tab are everyone's, yours included, until a card sets its own.
-- **Picture.** Click the avatar to set an image URL.
+- **Picture.** Click the avatar to set an image URL, or to upload a picture where the server allows it (`JELLYFIN_PICTURE_UPLOADS_ENABLED`). An uploaded picture is cropped to a square and kept on this server, so an exported configuration does not carry it to another one.
 
 A user is stored in the configuration and reaches the client once the configuration is saved.
 
@@ -314,12 +314,9 @@ Stremio sends add-ons the plays, pauses and stops of its player, and the watched
 
 Posters, backdrops and logos are the ones the configuration already serves. With the [image cache](image-cache.md) on, **Bring Posters to 2:3** (`POSTER_CACHE_SHAPE_POSTERS`, on by default) brings a poster that is not roughly 2:3 to shape before it is stored: a slightly off one is cropped, a landscape one is placed over a blurred fill. This matters in clients that lay posters on a fixed grid, where one wide image otherwise overlaps its neighbours. Without the cache the same shaping is done as the poster is served.
 
-Custom CSS has two settings, because Jellyfin's web client and the AIOStreams apps are built differently and CSS written for one does not suit the other:
+`JELLYFIN_CUSTOM_CSS` is the server's custom CSS, applied by Jellyfin web clients and by the AIOStreams apps. A theme is one line, an `@import` of its stylesheet.
 
-- `JELLYFIN_CUSTOM_CSS` is handed to Jellyfin web clients as the server's custom CSS. A theme is one line, an `@import` of its stylesheet. The AIOStreams apps do not use it.
-- `JELLYFIN_APP_CUSTOM_CSS` is applied by the AIOStreams apps for everyone who uses this server, like `APP_CUSTOM_CSS` on an AIOStreams server. Jellyfin clients do not use it. Jellyfin themes do not work here; the [AIOStreams CSS reference](https://aiostreams.org/reference/web-app-css/) lists what can be styled. Each person's own CSS applies on top, and anyone can turn the server's off under **Settings → Theme** in the app.
-
-Neither falls back to the other. To style both, set both.
+The two are built differently, so a theme made for one can look wrong in the other. To style both, put the rules for each in this one setting; the [AIOStreams CSS reference](https://aiostreams.org/reference/web-app-css/) lists what its apps can style. In those apps each person's own CSS applies on top, and anyone can turn the server's off under **Settings → Theme**.
 
 ## Settings
 
@@ -330,10 +327,12 @@ All of these are in the dashboard under **Server**, or as environment variables,
 | Setting | Default | What it does |
 |---|---|---|
 | `JELLYFIN_API_ENABLED` | `false` | Serve the Jellyfin API at `/jellyfin/<configuration>`. |
-| `JELLYFIN_CUSTOM_CSS` | | CSS for Jellyfin web clients. |
-| `JELLYFIN_APP_CUSTOM_CSS` | | CSS for the AIOStreams apps. |
+| `JELLYFIN_PICTURE_UPLOADS_ENABLED` | `false` | Let people upload profile pictures, kept in this server's database. Leave it off on a public server. Switching it off hides pictures already uploaded without deleting them. |
+| `JELLYFIN_CUSTOM_CSS` | | CSS for Jellyfin web clients and the AIOStreams apps. |
 | `JELLYFIN_TOKEN_TTL` (env) | `2592000` | How long a sign-in lasts unused, in seconds. |
 | `JELLYFIN_QUICK_CONNECT_TTL` (env) | `600` | How long a Quick Connect code is valid. |
+| `JELLYFIN_LIBRARY_DESCENDANTS_ENABLED` | `false` | List every aired season and episode of a series library when an app asks for them across the whole library, as Infuse's Library Mode does. The first such request reads the details of every show in the library, so leave it off on a public instance. |
+| `JELLYFIN_LIBRARY_DESCENDANTS_MAX_SHOWS` | `500` | Shows per library, from its start, whose seasons and episodes are listed that way. Infuse leaves out the shows past it. |
 | `JELLYFIN_CATALOG_MIN_PAGE` | `10` | A catalog page shorter than this is the last one, so short lists are not asked for pages they do not have. |
 | `JELLYFIN_SHELF_META_CONCURRENCY` | `4` | Titles the Continue Watching and Next Up shelves fetch metadata for at once. A cold anime title costs several requests, and MyAnimeList blocks a burst. |
 | `JELLYFIN_LIVETV_ENABLED` | `false` | Show each playback addon's live channels as Live TV. Off hides Live TV everywhere. |
@@ -427,6 +426,7 @@ Clients differ in what they ask for, and a few things are worth knowing when a r
 - **Upcoming** has no window parameter in the Jellyfin API; `JELLYFIN_UPCOMING_DAYS` sets it server-side.
 - **Favourites** is the watchlist. Not every client offers a remove-from-favourites action on every screen; the title page's heart is the reliable place.
 - **Playlists** are not served. A client that offers to play a favourite rather than open it is treating the row as a playlist; use the Favourites view.
+- **Infuse** in Library Mode asks a whole library for its episodes and hides every show that has none, so its TV libraries stay empty until `JELLYFIN_LIBRARY_DESCENDANTS_ENABLED` is on. The first sync of a large library can then take minutes while its shows are read, and an app that gives up finds the read further along when it syncs again. Browsing through Files works either way.
 - **Web clients** cache the server's views; a library that was just tagged away or added appears after a reload.
 - **AIOStreams' web app** finds more to offer on this server than on plain Jellyfin: the server logo and a link to your configuration, switching between users, marking a show watched up to an episode in one step, dropping a show, the stream addon's own name and description for each version, and looking the versions up again. Its version search, quick filters and badges can also read a version's file name, and with AIOStreams as the stream addon its resolution, quality, tags, languages, release group, indexer, service, SeaDex mark and matched expressions. Switching to a user with a PIN asks for it.
 - **Settings for everyone.** In AIOStreams' app the main user gets **Settings for** at the top of **Settings**, once there is another user. **Everyone** holds defaults for the app's settings and for the audio and subtitle settings, and picking a user changes theirs. A user's own choice wins over everyone's. Other Jellyfin clients start on everyone's audio and subtitle settings too. Audio and subtitle settings saved before this existed count as the user's own only where they differ from Jellyfin's defaults. Users who share the main user's history follow everyone's settings but are not listed. Anyone signed in can switch to a main user without a PIN, so set one to keep these settings to yourself.

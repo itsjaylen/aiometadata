@@ -8,7 +8,7 @@ import { fetchMDBListItems, parseMDBListItems, fetchMDBListBatchMediaInfo, fetch
 import { fetchStremThruCatalog, parseStremThruItems } from "../utils/stremthru.js";
 import { fetchTraktWatchlistItems, fetchTraktFavoritesItems, fetchTraktRecommendationsItems, fetchTraktListItems, fetchTraktListItemsById, parseTraktItems, fetchTraktMostFavoritedItems, fetchTraktCalendarShows, fetchTraktSearchItems, getTraktAccessToken, fetchTraktUpNextEpisodes, fetchTraktUnwatchedEpisodes, fetchTraktTrendingItems, fetchTraktPopularItems, fetchTraktAnticipatedItems } from "../utils/traktUtils.js";
 import { fetchSimklTrendingItems, fetchSimklRecipeItems, fetchSimklWatchlistItems, sortSimklItemsByRelease, sortSimklItemsByActivity, fetchSimklUpNextItems, parseSimklItems, parseSimklUpNextItems, getSimklToken, fetchSimklCalendarItems, fetchSimklGenreItems, fetchSimklDvdReleases, fetchSimklListPage } from "../utils/simklUtils.js";
-import { fetchLetterboxdList, parseLetterboxdItems, getLetterboxdGenreIdByName } from "../utils/letterboxdUtils.js";
+import { fetchLetterboxdList, parseLetterboxdItems, getLetterboxdGenreIdByName, hasUsableId, isPartialLetterboxdList } from "../utils/letterboxdUtils.js";
 import { getFlixPatrolMetas } from "../utils/flixpatrolUtils.js";
 import { fetchResume, parseResumeItems, fetchListPage, parseListItems, fetchPickItems, parsePickItems, publicMetaDBListType, publicMetaDBListId, WATCHLIST_CATALOG_ID } from "../utils/publicmetadbUtils.js";
 import { mapWithLimit } from "../utils/concurrency.js";
@@ -28,7 +28,7 @@ import { to3LetterCode, to3LetterCountryCode } from './language-map.js';
 import { resolveAllIds } from './id-resolver.js';
 import { cacheWrapTvdbApi, cacheWrap, cacheWrapCatalog, cacheWrapAniListCatalog, cacheWrapJikanApi, cacheWrapGlobal, classifyResultAllowEmpty, stableStringify, CATALOG_TTL } from './getCache.js';
 import { applyCatalogKeyArgs, applyCatalogKeyStamps, hiddenCatalogGenre } from './catalogKeyArgs.js';
-import { endOfList, withListedTotal } from './catalogPagination';
+import { endOfList, ofPartialList, pageMarks, PARTIAL_LIST_TTL, withListedByType, withListedTotal } from './catalogPagination';
 import { isMovieLensExploreId } from './movielensCatalogIds';
 import { getTVDBContentRatingId } from '../utils/tvdbContentRating.js';
 import { tmdbCertificationFilter } from '../utils/ageRating';
@@ -51,6 +51,7 @@ import { cacheWrapMetaSmart, readCatalogItemsPage } from './getCache.js';
 // @ts-ignore
 import { anilistListAccess, getAnilistAccessToken } from '../utils/anilistUtils';
 import { anilistRequiresAuth } from '../utils/anilistAccess';
+import { withResolvedSeason } from './animeSeason';
 import { UserConfig } from '../types/index.js';
 
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
@@ -461,21 +462,9 @@ async function getAniListDiscoverCatalog(
 
     const catalogConfig = config.catalogs?.find((c: any) => c.id === catalogId);
     const discoverMetadata = catalogConfig?.metadata?.discover || {};
-    const rawParams = { ...(discoverMetadata?.params || {}) };
+    const rawParams = { ...withResolvedSeason(discoverMetadata?.params || {}) };
     const customCacheTTL = catalogConfig?.cacheTTL ?? null;
     const pageSize = 50;
-
-    if (rawParams.season === 'CURRENT') {
-      const now = new Date();
-      const month = now.getUTCMonth() + 1;
-      let resolvedSeason = 'WINTER';
-      if (month >= 4 && month <= 6) resolvedSeason = 'SPRING';
-      else if (month >= 7 && month <= 9) resolvedSeason = 'SUMMER';
-      else if (month >= 10 && month <= 12) resolvedSeason = 'FALL';
-      rawParams.season = resolvedSeason;
-      rawParams.seasonYear = now.getUTCFullYear();
-      logger.info(`[AniList Discover] Resolved CURRENT → ${resolvedSeason} ${rawParams.seasonYear} for ${catalogId}`);
-    }
 
     if (genre && genre.toLowerCase() !== 'none') {
       if (rawParams.genre_in) {
@@ -493,13 +482,14 @@ async function getAniListDiscoverCatalog(
 
     // Fetch from AniList API with caching
     const cacheKeySuffix = `${catalogId}:${stableStringify(rawParams)}`;
+    const accessToken = await getAnilistAccessToken(config);
     const response = await cacheWrapAniListCatalog(
       'discover',
       cacheKeySuffix,
       page,
-      async () => anilist.fetchDiscover(rawParams, page, pageSize, await getAnilistAccessToken(config)),
+      async () => anilist.fetchDiscover(rawParams, page, pageSize, accessToken),
       customCacheTTL,
-      { enableErrorCaching: true }
+      { enableErrorCaching: anilistRequiresAuth() ? !!accessToken : true }
     );
 
     // Handle cached error responses
@@ -2551,8 +2541,8 @@ async function getAniListCatalog(
     const response = await cacheWrapAniListCatalog(
       username,
       listName,
-      page,
-      async () => anilist.fetchListItems(username, listName, page, pageSize, sort, accessToken),
+      'all',
+      async () => anilist.fetchListItems(username, listName, sort, accessToken),
       customCacheTTL,
       { enableErrorCaching: anilistRequiresAuth() ? !!accessToken : true },
       sort,
@@ -2565,17 +2555,18 @@ async function getAniListCatalog(
       return [];
     }
     
-    logger.debug(`[AniList] Fetched ${response.items.length} items from list "${listName}", hasMore: ${response.hasMore}`);
+    const items = response.items.slice((page - 1) * pageSize, page * pageSize);
+    logger.debug(`[AniList] Page ${page} of list "${listName}" has ${items.length} of ${response.total} items`);
     
     // Early exit for empty pages
-    if (response.items.length === 0) {
+    if (items.length === 0) {
       logger.debug(`[AniList] No items at page ${page} for list "${listName}"`);
       return [];
     }
     
     // Resolve AniList media IDs to Stremio metas
-    const metas = await resolveAniListItemsToMetas(response.items, type, language, config, userUUID, includeVideos);
-    const listedMetas = stampListedAt(metas, response.items, (item: any) => ({ anilist: item?.media?.id, mal: item?.media?.idMal }), (item: any) => item?.createdAt ? item.createdAt * 1000 : null);
+    const metas = await resolveAniListItemsToMetas(items, type, language, config, userUUID, includeVideos);
+    const listedMetas = stampListedAt(metas, items, (item: any) => ({ anilist: item?.media?.id, mal: item?.media?.idMal }), (item: any) => item?.createdAt ? item.createdAt * 1000 : null);
     
     logger.success(`[AniList] Processed ${metas.length} items for catalog ${catalogId} (page ${page})`);
     return listedMetas;
@@ -2789,7 +2780,13 @@ async function getLetterboxdCatalog(
       `letterboxd-list:${identifier}:${isWatchlist}:ttl:${listTtl}`,
       async () => await fetchLetterboxdList(identifier, isWatchlist),
       listTtl,
-      { enableErrorCaching: true, maxRetries: 2, resultClassifier: classifyResultAllowEmpty }
+      {
+        enableErrorCaching: true,
+        maxRetries: 2,
+        resultClassifier: (result: any, error: any, cacheKey: string) => !error && isPartialLetterboxdList(result)
+          ? { type: 'PARTIAL_LIST', ttl: Math.min(listTtl, PARTIAL_LIST_TTL) }
+          : classifyResultAllowEmpty(result, error, cacheKey),
+      }
     );
     
     if (!listData?.data?.items) {
@@ -2799,6 +2796,7 @@ async function getLetterboxdCatalog(
 
     const allItems = listData.data.items;
     logger.info(`Retrieved ${allItems.length} items from Letterboxd list`);
+    const partial = isPartialLetterboxdList(listData);
     let filteredItems = allItems;
     if( genreName && genreName.toLowerCase() !== 'none') {
       filteredItems = filteredItems.filter(item => item.genre_ids.includes(getLetterboxdGenreIdByName(genreName)));
@@ -2812,7 +2810,7 @@ async function getLetterboxdCatalog(
 
     if (pageItems.length === 0) {
       logger.info(`No items on page ${page} for Letterboxd list ${identifier}`);
-      return [];
+      return partial ? ofPartialList([]) : [];
     }
 
     logger.debug(`Processing ${pageItems.length} items for page ${page}`);
@@ -2827,7 +2825,11 @@ async function getLetterboxdCatalog(
     );
 
     logger.debug(`Successfully processed ${metas.length} Letterboxd items`);
-    return metas;
+    // No count yet: one of the part held so far would end the list there.
+    if (partial) return ofPartialList(metas);
+    const shown = filteredItems.filter(hasUsableId);
+    const shows = shown.filter((item: any) => item.type === 'show').length;
+    return withListedByType(metas, { Movie: shown.length - shows, Series: shows });
   } catch (error: any) {
     logger.error(`Error in getLetterboxdCatalog: ${error.message}`);
     logger.error(`Stack trace:`, error.stack);
@@ -3719,9 +3721,10 @@ async function getMergedCatalog(
       const catalogKey = `${src.catalogId}:${src.catalogType}:${stableStringify(cacheArgs)}`;
 
       const result = await cacheWrapCatalog(userUUID, catalogKey, async () => {
-        return await getCatalog(
+        const page = await getCatalog(
           src.catalogType, language, srcPage, src.catalogId, effectiveGenre, srcConfig, userUUID, includeVideos
         );
+        return { ...page, ...pageMarks(page.metas) };
       }, { config: srcConfig });
 
       const raw = result?.metas || [];

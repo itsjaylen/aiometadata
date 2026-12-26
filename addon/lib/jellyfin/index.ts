@@ -51,7 +51,7 @@ import { createRedisStore } from './syncplay/store';
 import { noteDefaultSource, noteGroupPlaying, preferGroupRelease, recordedDefaultFirst } from './syncplay/releases';
 import { deviceBack, deviceGone, leaveOnLogout, memberFor, registerSyncPlay, registerSyncPlayPublic, startSweep, type SyncPlayDeps } from './syncplay/routes';
 import { artTag, imageTag, isWideTag } from './imageTags';
-import { ANIME_TAG, buildEpisodes, buildEpisodesOf, episodeIdOf, episodeVideos, buildSeasons, withSeasonAnimeIds, fetchCatalogPage, fetchMeta, fetchWindow, servedOrder, filterByIncludeTypes, typesNarrowNothing, hasWantedTag, isAnimeCatalogType, sortItems, wantedTags, includeTypesFilter, listFilterKey, officialRatingOf, buildEpisode, findEpisodeVideo, knownCatalogLength, metaToBaseItem, pageChildren, pageEpisodes, ratingFields, recallArt, recallImages, rememberImages, rememberListedArt, followsTag, hasArt, sortNameFor, warmCatalogLengths, isLandscapeCatalog, showLandscape, productionYear, originalLanguage, studioDescriptorsOf, wantedYears, extraFiltersOf, type Window } from './items';
+import { ANIME_TAG, buildEpisodes, buildEpisodesOf, episodeIdOf, episodeVideos, buildSeasons, withSeasonAnimeIds, fetchCatalogPage, fetchMeta, fetchWindow, servedOrder, filterByIncludeTypes, holdsFilmsAndShows, typesNarrowNothing, hasWantedTag, isAnimeCatalogType, sortItems, wantedTags, includeTypesFilter, listFilterKey, officialRatingOf, buildEpisode, findEpisodeVideo, knownCatalogLength, metaToBaseItem, pageChildren, pageEpisodes, ratingFields, recallArt, recallImages, rememberImages, rememberListedArt, followsTag, hasArt, sortNameFor, warmCatalogLengths, isLandscapeCatalog, showLandscape, productionYear, originalLanguage, studioDescriptorsOf, wantedYears, extraFiltersOf, type Window } from './items';
 import { dashedGuid, encodeJellyfinId, normaliseJellyfinId, parseStremioId, stremioIdFor } from './ids';
 import { canPlay, coalesce, fetchStreams, FULL_SUPPORT, playSupportOf, type PlaySupport, fileFor, languageCode, languageName, mediaSourceFor, normaliseStreamBase, forgetDuration, placeholderMediaSource, recallDuration, recallFailure, recallIssued, recallStreams, rememberDuration, rememberIssued, rememberFailure, rememberStreams, runtimeTicksFrom, streamClient, streamsState, streamUserAgent, toNotice, toPlayable, visualTagsOf, type StreamClient } from './streams';
 import { fetchAddonSubtitles, formatOf, pickStreamFirst, type PreferredLanguages, recallOffered, rememberOffered, subtitleBody, subtitleCodecFor, subtitleExtensionOf, subtitleFormatFor, subtitleLanguage, type SubtitleTrack } from './subtitles';
@@ -62,9 +62,10 @@ import { animeSequels } from './sequels';
 import { listSeasonFingerprints, saveSeasonFingerprint } from './fingerprints';
 import { isAnimeTitle, showIdentity } from './canonicalIds';
 import { keepsAnimeOnly, sourceFor } from './trackerSource';
-import { refreshSeriesIndex, seriesIndex, warmSeriesIndex } from './episodeIndex';
+import { refreshSeriesIndex, seriesIndex, warmSeriesIndex, libraryDescendantsOn } from './episodeIndex';
 import { authorizeQuickConnect, claimQuickConnect, initiateQuickConnect, quickConnectResult, readQuickConnect } from './quickConnect';
 import { playbackAllowed, viewingTimeZone } from './viewingHours';
+import { isPicturePath, sendPicture } from './pictures';
 import { avatarTag, everyoneUserId, keepsUnderProfileCap, listProfiles, profileById, profileByName, profileByUserId, profileKey, profileTags, scopeConfigToProfile, type Profile } from './profiles';
 import { itemSegments, segmentId, type SegmentType } from './segments';
 import { hasCreditDate, personByName, personCredits, resolvePerson, similarTitles } from './people';
@@ -73,6 +74,7 @@ import { allBoxSets, boxSetGenres, boxSetMembers, boxSetsDeep, boxSetsFor, boxSe
 import { applyWatchlistState, entryItemType, orderWatchlist, setWatchlisted, watchlistEntries, watchlistItems } from './watchlist';
 import { asksForFavourites, asksForResumable, carriesProviderId, chainPicks, excludedKey, excludedTitles, facetsOf, imdbKindsOf, listTotal, oneTitlePerNumber, providerIdsAsked, studioFilterOf, titleIdsFor, withoutTitles, yearItems } from './libraryFilters';
 import { studioListing, yearListing } from './discoverPages';
+import { DESCENDANTS_PAGE_MAX, LibraryUnavailable, descendantKindsAsked, holdsShows, libraryDescendants } from './libraryDescendants';
 import { filmKeys, oneDatePerFilm, popularReleases, popularReleasesKey } from './popularReleases';
 import { hasTmdbKey } from '../getTmdb';
 import { applyRatings, applyWatchedState, finishedSeries, ownNextUpRows, seriesCountsAmong, upcomingFollowed, watchedAmong, watchedHistory, watchedSnapshot, type NextUpRow, type UpcomingRow } from './watched';
@@ -100,6 +102,7 @@ import { clientPlayedAt, liveSessionsFor, recordPlayed, recordPlayedUpTo, record
 import { defaultAudioIndex, defaultSubtitleIndex, usesOriginalLanguage, type TrackPreferences } from './trackDefaults';
 import { CULTURES } from './languageTags';
 import { EVERYONE, readUserConfiguration } from './userConfiguration';
+import { givenConfiguration, inTurn, noteGiven } from './givenConfiguration';
 
 const database: any = require('../database');
 
@@ -327,6 +330,7 @@ async function playingSessions(userUUID: string, config: any, serverId: string, 
   });
   const sessions = await Promise.all(live.map(async (s) => {
     const viewer = profileById(config, userUUID, s.viewer ?? (s.profile || null));
+    if (!viewer) return null;
     const scoped = scopeConfigToProfile({ ...config }, userUUID, viewer.id);
     scoped.userUUID = userUUID;
     const item = await nowPlayingItem(userUUID, scoped, serverId, s.itemId, channel).catch(() => null);
@@ -354,6 +358,10 @@ function baseFor(req: any): string {
   return `${localAddress(req)}/jellyfin/${req.params.userUUID}`;
 }
 
+function avatarAddress(req: any, { avatar }: Profile): string | null {
+  return isPicturePath(avatar) ? `${localAddress(req)}${avatar}` : avatar;
+}
+
 /** Metas a shelf hydrates at once; each cold anime meta is several Jikan calls. */
 function shelfConcurrency(): number {
   return envInt('JELLYFIN_SHELF_META_CONCURRENCY', 4, 1);
@@ -361,7 +369,9 @@ function shelfConcurrency(): number {
 
 /** The profile a signed-in request belongs to, or the unrestricted user. */
 function sessionProfile(req: any, config: any): Profile {
-  return profileById(config, req.params.userUUID, req.jellyfin?.profileId ?? null);
+  const profile = profileById(config, req.params.userUUID, req.jellyfin?.profileId ?? null);
+  if (!profile) throw Object.assign(new Error('This user no longer exists'), { statusCode: 401 });
+  return profile;
 }
 
 /** The profile whose settings a request is for. The main user may name anyone; for the others any id but everyone's means their own. */
@@ -790,6 +800,10 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
       res.status(404).end();
       return;
     }
+    if (isPicturePath(profile.avatar)) {
+      await sendPicture(res, profile.avatar, 'no-cache');
+      return;
+    }
     res.redirect(302, profile.avatar);
   };
   router.get(['/Users/:userId/Images/Primary', '/Users/:userId/Images/Primary/:index'], (req: any, res: any) =>
@@ -807,7 +821,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
     rememberTokenDevice(userUUID, token, clientInfo(req));
 
     res.json({
-      User: await userFor(profile, serverId, await storedConfiguration(userUUID, profile.id ?? ''), { config, userUUID }),
+      User: await userFor(profile, serverId, await giveConfiguration(token, userUUID, profile.id ?? ''), { config, userUUID }),
       SessionInfo: sessionInfo(profile.userId, serverId, profile.name, clientInfo(req)),
       AccessToken: token,
       ServerId: serverId,
@@ -872,7 +886,13 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
       return;
     }
 
-    await signIn(req, res, userUUID, config, profileById(config, userUUID, request.profileId));
+    const profile = profileById(config, userUUID, request.profileId);
+    if (!profile) {
+      res.status(401).json({ Message: 'Quick connect request is not approved' });
+      return;
+    }
+
+    await signIn(req, res, userUUID, config, profile);
   });
 
   router.post('/Sessions/Logout', async (req: any, res: any) => {
@@ -933,7 +953,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
     const serverId = serverIdFor(userUUID);
     res.json(await Promise.all(listProfiles(config, userUUID).map(async (profile) => ({
       user: await userFor(profile, serverId, undefined, { config, userUUID }),
-      avatar: profile.avatar,
+      avatar: avatarAddress(req, profile),
       hidden: false,
       needs: switchNeeds(req, profile),
     }))));
@@ -975,7 +995,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
         const row: any = byKey.get(user.key);
         return {
           user: await userFor(user.profile, serverId, undefined, { config, userUUID }),
-          avatar: user.profile.avatar,
+          avatar: avatarAddress(req, user.profile),
           hidden: false,
           locked: Boolean(user.profile.pin),
           historyOf: dashedGuid(user.key ? user.profile.userId : main.userId),
@@ -1131,21 +1151,34 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
     res.json({ EnableMetrics: false, ServerName: SERVER_NAME });
   });
 
-  const storedConfiguration = async (userUUID: string, profile: string): Promise<any> =>
-    readUserConfiguration(userUUID, profile).then((read) => read.configuration, () => null);
+  const giveConfiguration = (token: string, userUUID: string, profile: string, onFailure: () => any = userConfiguration): Promise<any> =>
+    inTurn(userUUID, profile, async () => {
+      const configuration = await readUserConfiguration(userUUID, profile).then((read) => read.configuration, (error: any) => {
+        logger.warn(`User configuration read failed: ${error?.message || error}`);
+        return onFailure();
+      });
+      if (configuration) await noteGiven(token, profile, configuration);
+      return configuration;
+    });
 
   const meHandler = async (req: any, res: any) => {
     const userUUID = req.params.userUUID;
     const serverId = serverIdFor(userUUID);
     const config = await database.getUserConfig(userUUID);
     const profile = (req.params.userId && profileByUserId(config, userUUID, req.params.userId)) || sessionProfile(req, config);
-    res.json(await userFor(profile, serverId, await storedConfiguration(userUUID, profile.id ?? ''), { config, userUUID }));
+    res.json(await userFor(profile, serverId, await giveConfiguration(req.jellyfin.token, userUUID, profile.id ?? ''), { config, userUUID }));
   };
   router.get('/Users/Me', meHandler);
 
   router.get('/Users/:userId/Configuration', async (req: any, res: any) => {
-    const config = await database.getUserConfig(req.params.userUUID);
-    res.json((await storedConfiguration(req.params.userUUID, settingsProfile(req, config, req.params.userId))) ?? userConfiguration());
+    const userUUID = req.params.userUUID;
+    const profile = settingsProfile(req, await database.getUserConfig(userUUID), req.params.userId);
+    const configuration = await giveConfiguration(req.jellyfin.token, userUUID, profile, () => null);
+    if (!configuration) {
+      res.status(503).json({ Message: 'Service Unavailable' });
+      return;
+    }
+    res.json(configuration);
   });
 
   router.post(['/Users/:userId/Configuration', '/Users/Configuration'], async (req: any, res: any) => {
@@ -1154,9 +1187,11 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
     const profile = settingsProfile(req, config, req.params.userId);
     if (refusedEveryones(req, res, profile)) return;
     if (req.body && typeof req.body === 'object') {
-      await saveUserConfiguration(userUUID, profile, req.body).catch((error: any) =>
-        logger.debug(`User configuration save failed: ${error?.message || error}`)
-      );
+      const token = req.jellyfin.token;
+      await inTurn(userUUID, profile, async () => {
+        const given = await givenConfiguration(token, profile);
+        await noteGiven(token, profile, await saveUserConfiguration(userUUID, profile, req.body, given));
+      }).catch((error: any) => logger.debug(`User configuration save failed: ${error?.message || error}`));
     }
     res.status(204).end();
   });
@@ -1846,6 +1881,29 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
       return;
     }
 
+    const descendantKinds = libraryDescendantsOn() && holdsShows(catalog) ? descendantKindsAsked(req.query) : null;
+    if (descendantKinds) {
+      try {
+        const { items, total } = await libraryDescendants(
+          { userUUID, config, serverId, catalog, extras, excluded: excludedTitleIds },
+          {
+            kinds: descendantKinds,
+            sortBy: req.query.SortBy ?? req.query.sortBy,
+            sortOrder: req.query.SortOrder ?? req.query.sortOrder,
+            startIndex,
+            limit: Math.min(Math.max(0, qInt(req, 'Limit', DESCENDANTS_PAGE_MAX)), DESCENDANTS_PAGE_MAX),
+          }
+        );
+        await applyWatchedState(items, await watchedSnapshot(userUUID, config), userUUID, profileKey(config), config);
+        res.json(itemList(items, total, startIndex));
+      } catch (error: any) {
+        if (!(error instanceof LibraryUnavailable)) throw error;
+        logger.warn(`Seasons and episodes of a library failed: ${error.message}`);
+        res.status(503).json({ Message: 'Service Unavailable' });
+      }
+      return;
+    }
+
     // A grid asking for hundreds at once is answered a folder page at a time, as
     // collection folders are, and reads on by the count; a row is filled as asked.
     const pageCap = envInt('JELLYFIN_LIST_PAGE_MAX', 50, 20);
@@ -1854,7 +1912,8 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
     const played = await playedPick(req, userUUID, config, catalog.type, serverId, String(parentId));
     const favourite = favouritePick(req, userUUID, config, catalog.type, serverId, String(parentId));
     const resumable = await resumablePick(req, userUUID, config, catalog.type, serverId, String(parentId));
-    const walkedTypes = includeItemTypes && !typesNarrowNothing(catalog, String(includeItemTypes)) ? String(includeItemTypes) : undefined;
+    const narrows = includeItemTypes && (!typesNarrowNothing(catalog, String(includeItemTypes)) || await holdsFilmsAndShows(userUUID, catalog, extras, profileTags(config)));
+    const walkedTypes = narrows ? String(includeItemTypes) : undefined;
     const window = await fetchWindow(
       userUUID,
       catalog,
@@ -4840,7 +4899,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
       const key = profileKey(scoped);
       if (keys.has(key)) continue;
       keys.add(key);
-      scopes.push({ key, profile: profileById(stored, userUUID, entry.id), config: scoped });
+      scopes.push({ key, profile: entry, config: scoped });
     }
     return scopes;
   };
@@ -5262,6 +5321,10 @@ export function register(addon: any, options: { loginRateLimit?: any; enabled?: 
 
     const config = verified ?? (await database.getUserConfig(userUUID).catch(() => null));
     const profile = profileById(config, userUUID, typeof req.body?.profile === 'string' ? req.body.profile : null);
+    if (!profile) {
+      res.status(404).json({ error: 'Save the configuration first, so this user exists on the server' });
+      return;
+    }
     const request = await authorizeQuickConnect(userUUID, String(req.body?.code ?? ''), profile.id);
     if (!request) {
       res.status(404).json({ error: 'No device is waiting with that code. Codes expire after a few minutes.' });
@@ -5312,7 +5375,7 @@ export function register(addon: any, options: { loginRateLimit?: any; enabled?: 
     const config = verified ?? (await database.getUserConfig(userUUID).catch(() => null));
     const wanted = typeof req.body?.profile === 'string' && req.body.profile ? req.body.profile : null;
     const profile = profileById(config, userUUID, wanted);
-    if (wanted && profile.id !== wanted) {
+    if (!profile) {
       res.status(404).json({ error: 'Save the configuration first, so this user exists on the server' });
       return;
     }
@@ -5333,6 +5396,10 @@ export function register(addon: any, options: { loginRateLimit?: any; enabled?: 
 
     const config = verified ?? (await database.getUserConfig(userUUID).catch(() => null));
     const requested = typeof req.body?.profile === 'string' && req.body.profile ? req.body.profile : null;
+    if (!profileById(config, userUUID, requested)) {
+      res.status(404).json({ error: 'Save the configuration first, so this user exists on the server' });
+      return;
+    }
     const scoped = scopeConfigToProfile(config, userUUID, requested);
     const { forgetImported } = require('./playstateSync');
     const removed = await forgetImported(userUUID, profileKey(scoped));
@@ -5358,6 +5425,10 @@ export function register(addon: any, options: { loginRateLimit?: any; enabled?: 
     }
     const config = verified ?? (await database.getUserConfig(userUUID).catch(() => null));
     const requested = typeof req.body?.profile === 'string' && req.body.profile ? req.body.profile : null;
+    if (!profileById(config, userUUID, requested)) {
+      res.status(404).json({ error: 'Save the configuration first, so this user exists on the server' });
+      return;
+    }
     const scoped = scopeConfigToProfile(config, userUUID, requested);
     const { importWatchlist } = require('./watchlist');
     const result = await importWatchlist(userUUID, scoped, services);
