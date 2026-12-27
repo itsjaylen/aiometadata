@@ -42,7 +42,9 @@
           npmDeps = pkgs.importNpmLock {
             npmRoot = ./.;
           };
-          npmConfigHook = pkgs.importNpmLock.npmConfigHook;
+          npmConfigHook = pkgs.importNpmLock.hooks.npmConfigHook.override {
+            nodejs = pkgs.nodejs_24;
+          };
 
           buildPhase = ''
             runHook preBuild
