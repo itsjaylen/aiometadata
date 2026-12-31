@@ -83,7 +83,13 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: ['users', 'profiles', 'family', 'household', 'viewer', 'add person', 'add user'],
   },
   {
-    id: 'people.pin', section: 'people', anchor: 'main.jellyfin', requires: 'jellyfin',
+    id: 'people.ownPassword', section: 'people', anchor: null, requires: 'jellyfin',
+    label: "A Person's Own Password",
+    description: 'Invite someone to choose a password that opens their profile only.',
+    keywords: ['invite', 'invitation', 'password', 'sign in', 'login', 'share', 'link', 'qr', 'join', 'family'],
+  },
+  {
+    id: 'people.pin', section: 'people', anchor: 'main.sign-in', requires: 'jellyfin',
     label: 'PIN',
     description: 'Asked when someone switches to a person, and on the viewing page.',
     keywords: ['pin', 'lock', 'kids', 'children', 'password', 'protect'],
@@ -672,6 +678,12 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     label: 'Anime Theme Songs',
     description: "Plays an anime's opening on its page in Jellyfin apps.",
     keywords: ['jellyfin', 'theme', 'music', 'song', 'opening', 'soundtrack', 'anime', 'animethemes'],
+  },
+  {
+    id: 'jellyfin.themeSongsIndex', section: 'jellyfin', anchor: 'theme-songs-file',
+    label: 'Theme Songs From a Link',
+    description: 'A JSON file of theme songs for shows, from any address.',
+    keywords: ['jellyfin', 'theme', 'music', 'song', 'json', 'raw', 'github', 'index', 'url', 'tv show'],
   },
   {
     id: 'jellyfin.resolveOnOpen', section: 'jellyfin', anchor: 'resolve-on-open',
